@@ -24,11 +24,12 @@
 - 原生 JavaScript
 - Firebase Auth
 - Firestore
-- Google Fonts
+- 思源黑体 Source Han Sans SC（本地 WOFF2 可变字体，不依赖外部字体服务）
 
 ## 目录结构
 
 - `code/index.html`：页面入口，样式和脚本都在这个文件里
+- `code/assets/fonts/`：Adobe 官方思源黑体与 SIL Open Font License
 - `code/tests/`：回归测试
 - `docs/PRODUCT.md`：产品与设计上下文
 - `vercel.json`：Vercel 根路径路由配置
@@ -42,15 +43,39 @@
 
 这个项目不需要安装依赖，也不需要构建步骤。
 
+## 日常使用
+
+- 在顶部输入任务，按 Enter 或点“添加”直接保存；先选择“每日必做”或“临时事项”来指定分类。
+- 每列标题右侧的“＋”可直接向该分类添加任务，不会清空或带走顶部未提交的草稿。
+- 需要链接、备注或多行标题时，点“详细填写”。标题由用户决定，不再自动抓取网页标题覆盖输入。
+- 点复选框完成任务后可立即通过底部提示撤销；也可展开“已完成”取消勾选恢复待办。完成全部任务时显示文字反馈，不弹出遮罩。
+- 点标题可原位编辑，或通过“编辑”按钮修改完整信息。中文输入法选词不会触发提交。
+- 编辑任务时可调整分类，标题、链接、备注和完成状态保持不变。
+- 完成任务、删除任务或思维模式后，可在 8 秒内撤销最近一次操作。
+- “整理已完成任务”会先请求确认：每日任务重置为待办，已完成的临时事项移除。不会按日期自动重置。
+- 默认仅展示任务看板。点顶部“思维模式”或“长期规划”展开对应内容，再次点击收起；刷新后恢复隐藏。切换和收起不会清空输入，规划仍自动保存，页脚显示保存结果。
+- 桌面端将每日必做、临时事项并列为两列看板，手机端依次排列。交互统一使用炭黑和灰色，米黄、灰紫、灰绿仅辅助区分类别和完成状态。
+- 桌面支持同类任务拖动排序；思维模式也可通过上移、下移按钮调整顺序。
+
+## 本地验证
+
+同步逻辑回归：`node code/tests/sync-regression.test.js`。
+
+浏览器回归：在已有 Playwright 与 Chromium 的环境运行 `node code/tests/ui-regression.test.cjs`。可用 `NODE_PATH` 指向已有 Playwright 包目录，用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向已有 Chrome/Chromium 可执行文件，无需给应用增加依赖。
+
+浏览器测试使用隔离的 Firebase 模拟数据，并拦截所有非本地请求，不登录真实账号或写入云端。截图写入已忽略的 `temp/` 目录。真实登录、跨设备同步及云端恢复需在用户允许连接云端后单独验收。
+
 ## 环境变量说明
 
 当前版本不依赖额外环境变量。
+
+页面字体来自 [Adobe Source Han Sans 官方仓库](https://github.com/adobe-fonts/source-han-sans)，使用完整简体中文可变 WOFF2 文件（约 14 MB），支持多个字重和动态任务内容。首次打开需要加载字体；静态服务器应正确返回 `font/woff2` 并启用资源缓存。发布时保留字体文件及同目录许可证。
 
 Firebase 配置直接写在 `code/index.html` 的初始化代码中。如果需要切换 Firebase 项目，请修改页面里的 `firebase.initializeApp(...)` 配置。
 
 ## 部署注意事项
 
-- Vercel 从仓库根目录部署，并通过 `vercel.json` 将根路径 `/` 映射到 `code/index.html`
+- Vercel 从仓库根目录部署，通过 `vercel.json` 将根路径 `/` 映射到 `code/index.html`，并将页面引用的思源黑体资源映射到 `code/assets/fonts/` 中的字体文件
 - 其他静态托管平台可将 `code/` 设置为发布目录
 - 如果使用 GitHub Pages，需要把 `code/` 的内容发布到 Pages 站点根目录，并保留 `.nojekyll`
 - 部署前确认 `code/index.html` 中的 Firebase 配置已指向目标项目
@@ -62,7 +87,7 @@ Firebase 配置直接写在 `code/index.html` 的初始化代码中。如果需�
 先确认已登录 Firebase 账号，并检查网络、Firestore 权限规则和浏览器控制台报错。
 
 ### 页面空白或登录失败
-先检查 Firebase 配置是否正确，浏览器是否能正常访问 Firebase CDN 和 Google Fonts。
+先检查 Firebase 配置是否正确，浏览器是否能正常访问 Firebase CDN。
 
 ### 修改后样式没有变化
 确认浏览器没有缓存旧文件，必要时强制刷新。

@@ -4,6 +4,10 @@
     {
       "source": "/",
       "destination": "/code/index.html"
+    },
+    {
+      "source": "/assets/fonts/SourceHanSansSC-VF.woff2",
+      "destination": "/code/assets/fonts/SourceHanSansSC-VF.woff2"
     }
   ]
 }
