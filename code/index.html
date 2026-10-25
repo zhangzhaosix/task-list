@@ -111,6 +111,7 @@
   #syncStatus { display:block; margin-top:2px; }
   .footer-actions { display:flex; flex-wrap:wrap; gap:4px; }
   .footer-actions button { font-size:12px; color:var(--muted); }
+  .footer-actions .data-btn { min-height:44px; }
   .inline-edit-input { padding:3px 6px; font-size:15px; }
   .dragging { opacity:.4; }
   .drag-over { background:var(--soft); outline:2px solid var(--accent); outline-offset:-2px; }
@@ -272,7 +273,7 @@
     </div>
 
   </main>
-  <footer class="footer-bar"><div class="total-info"><span id="totalInfo"></span><span id="syncStatus" role="status"></span></div><div class="footer-actions"><button class="data-btn" id="restoreBackupBtn" style="display:none">恢复最近备份</button><button class="data-btn logout-btn" id="logoutBtn"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-logout"/></svg>退出登录</button></div></footer>
+  <footer class="footer-bar"><div class="total-info"><span id="totalInfo"></span><span id="syncStatus" role="status"></span></div><div class="footer-actions"><button class="data-btn" id="exportBackupBtn">导出备份</button><button class="data-btn" id="importBackupBtn">导入备份</button><input type="file" id="backupFileInput" accept="application/json,.json" hidden><button class="data-btn" id="restoreBackupBtn" style="display:none">恢复备份</button><button class="data-btn logout-btn" id="logoutBtn"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-logout"/></svg>退出登录</button></div></footer>
 
   <!-- ===== Add / Edit Task Modal (Single-panel form) ===== -->
   <div class="modal-overlay" id="addTaskModal" style="display:none">
@@ -319,7 +320,7 @@
 
 <!-- ===== Custom Confirm Dialog ===== -->
 <div class="confirm-overlay" id="confirmOverlay" style="display:none">
-  <div class="confirm-box" role="dialog" aria-modal="true" aria-labelledby="confirmMessage">
+  <div class="confirm-box" role="dialog" aria-modal="true" aria-label="确认操作">
 
     <div class="confirm-message" id="confirmMessage"></div>
     <div class="confirm-actions">
@@ -358,7 +359,6 @@
   let mindsets = [];
   let planText = null, planHint = null, planWordCount = null, planTimer = null;
   let isPlanComposing = false;
-  let saveRevision = 0;
 
   // ===== UI Helpers =====
   function icon(name) { return '<svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-' + name + '"/></svg>'; }
@@ -407,280 +407,468 @@
       ? '写下要做的第一件事。' : pending ? '还有 ' + pending + ' 项待办，一件件来。' : '今天的任务都完成了，休息一下吧。';
   }
 
-  // ===== Firestore =====
-  function getDocRef(uid) {
-    return db.collection('users').doc(uid || user.uid);
-  }
+  // ===== Firestore: only a confirmed server snapshot can enable writes =====
+  const dataFields = ['tasks', 'plan', 'mindsets'];
+  const emptyData = () => ({ tasks: '[]', plan: '', mindsets: '[]' });
+  let serverData = null, queuedData = null, serverExists = false, queuedExists = false;
+  let pendingWrites = 0, writeBlocked = false, cloudHistory = [];
+  let blockReason = '', writeGeneration = 0, retryAttempt = 0, retryTimer = null, readTimer = null, memoryDraft = null, resumeRequested = true, readGeneration = 0;
+  let planDirty = false, planBase = null, localBackupFailed = false;
+  let syncClientId = Date.now() + '_' + Math.random().toString(36).slice(2);
+  try {
+    syncClientId = sessionStorage.getItem('tasklist_client') || syncClientId;
+    sessionStorage.setItem('tasklist_client', syncClientId);
+  } catch {}
 
-  function buildBackup(data) {
-    return {
-      tasks: typeof data.tasks === 'string' ? data.tasks : '[]',
-      plan: typeof data.plan === 'string' ? data.plan : '',
-      mindsets: typeof data.mindsets === 'string' ? data.mindsets : '[]',
-      backedUpAt: firebase.firestore.FieldValue.serverTimestamp()
-    };
+  function getDocRef(uid) { return db.collection('users').doc(uid || user.uid); }
+
+  function readData(data) {
+    if (!data || dataFields.some(field => typeof data[field] !== 'string')) throw new Error('数据格式异常，已停止同步');
+    for (const field of ['tasks', 'mindsets']) {
+      const items = JSON.parse(data[field]);
+      if (!Array.isArray(items) || items.some(item => !item || typeof item.id !== 'string'
+        || typeof item.text !== 'string' || !item.text.trim())
+        || new Set(items.map(item => item.id)).size !== items.length) throw new Error('数据格式异常，已停止同步');
+    }
+    const parsedTasks = JSON.parse(data.tasks);
+    if (parsedTasks.some(item => !['daily', 'temporary'].includes(item.type) || typeof item.done !== 'boolean'
+      || ['url', 'note'].some(field => item[field] !== undefined && typeof item[field] !== 'string'))) throw new Error('任务格式异常，已停止同步');
+    return Object.fromEntries(dataFields.map(field => [field, data[field]]));
   }
 
   function hasRecoverableData(data) {
+    try { const valid = readData(data); return JSON.parse(valid.tasks).length > 0 || JSON.parse(valid.mindsets).length > 0 || Boolean(valid.plan.trim()); }
+    catch { return false; }
+  }
+
+  function backupTime(value) {
     try {
-      const dataTasks = JSON.parse(data.tasks || '[]');
-      const dataMindsets = JSON.parse(data.mindsets || '[]');
-      return Array.isArray(dataTasks) && Array.isArray(dataMindsets)
-        && (dataTasks.length > 0 || dataMindsets.length > 0 || Boolean(data.plan && data.plan.trim()));
-    } catch {
-      return false;
+      const time = typeof value === 'number' ? value : typeof value?.toMillis === 'function' ? value.toMillis() : typeof value?.seconds === 'number' ? value.seconds * 1000 : 0;
+      return Number.isFinite(time) && time > 0 ? time : 0;
+    } catch { return 0; }
+  }
+  function buildBackup(data) { return Object.assign(readData(data), { backedUpAt: backupTime(data.backedUpAt) || Date.now() }); }
+  function parseBackup(data) { try { return hasRecoverableData(data?.backup) ? buildBackup(data.backup) : null; } catch { return null; } }
+  function dataEqual(a, b) { return a && b && dataFields.every(field => a[field] === b[field]); }
+
+  function readRecovery() {
+    try {
+      const record = JSON.parse(localStorage.getItem('tasklist_recovery_' + user.uid) || '{}');
+      return { current: record.current, history: Array.isArray(record.history) ? record.history : [], drafts: record.drafts && typeof record.drafts === 'object' ? record.drafts : {} };
+    } catch { return { history: [], drafts: {} }; }
+  }
+
+  function writeRecovery(change) {
+    if (!user) return false;
+    try {
+      const record = readRecovery(); change(record);
+      localStorage.setItem('tasklist_recovery_' + user.uid, JSON.stringify(record));
+      localBackupFailed = false;
+      return true;
+    } catch { localBackupFailed = true; return false; }
+  }
+
+  function historyVersions(items, byteLimit) {
+    const result = []; let bytes = 0;
+    for (const item of items) {
+      if (!hasRecoverableData(item) || result.some(other => dataEqual(item, other))) continue;
+      const version = buildBackup(item), size = new TextEncoder().encode(JSON.stringify(version)).length;
+      if (bytes + size > byteLimit) continue;
+      result.push(version); bytes += size;
+      if (result.length === 20) break;
+    }
+    return result;
+  }
+
+  function localSnapshot() {
+    const record = readRecovery();
+    try { return readData(record.current); } catch {
+      const cached = record.history.find(hasRecoverableData);
+      return cached ? readData(cached) : null;
     }
   }
 
-  function parseBackup(data) {
-    const backup = data && data.backup;
-    if (!backup || typeof backup.tasks !== 'string' || typeof backup.mindsets !== 'string') return null;
+  function rememberData(data) {
+    const valid = readData(data);
+    writeRecovery(record => {
+      record.current = valid;
+      record.history = historyVersions([buildBackup(valid), ...record.history], 2000000);
+    });
+  }
+
+  function rememberDraft(data, fields = dataFields) {
+    const valid = readData(data);
+    return writeRecovery(record => {
+      const candidate = memoryDraft || record.drafts[syncClientId];
+      const previous = candidate?.retryable ? candidate : null;
+      let base = null;
+      try { base = readData(previous?.base || serverData); } catch {}
+      const dirtyFields = [...new Set([...(Array.isArray(previous?.dirtyFields) ? previous.dirtyFields : []), ...fields])];
+      if (!previous?.dirtyFields?.includes('plan') && fields.includes('plan') && planBase !== null && base) base.plan = planBase;
+      record.drafts[syncClientId] = Object.assign(valid, {
+        backedUpAt: Date.now(), base, baseExists: previous?.base ? previous.baseExists : serverExists,
+        dirtyFields, retryable: Boolean(base)
+      });
+      memoryDraft = record.drafts[syncClientId];
+      record.drafts = Object.fromEntries(Object.entries(record.drafts).sort((a, b) => backupTime(b[1]?.backedUpAt) - backupTime(a[1]?.backedUpAt)).slice(0, 5));
+    });
+  }
+
+  function recoveryChoices() {
+    if (!user) return [];
+    const record = readRecovery(), choices = [];
+    if (memoryDraft) record.drafts[syncClientId] = memoryDraft;
+    const add = (data, label) => {
+      if (!hasRecoverableData(data) || choices.some(choice => dataEqual(choice.data, data))) return;
+      choices.push({ data: buildBackup(data), label });
+    };
+    Object.values(record.drafts).sort((a, b) => backupTime(b?.backedUpAt) - backupTime(a?.backedUpAt)).forEach(data => {
+      if (!dataEqual(data, serverData)) add(data, '本地未同步草稿');
+    });
+    if (latestBackup) add(latestBackup, '云端写入前备份');
+    cloudHistory.forEach(data => add(data, '云端历史版本'));
+    record.history.forEach(data => add(data, '本地历史版本'));
+    // Legacy local data is a recovery option, never an automatic cloud write.
     try {
-      const backupTasks = JSON.parse(backup.tasks);
-      const backupMindsets = JSON.parse(backup.mindsets);
-      if (!Array.isArray(backupTasks) || !Array.isArray(backupMindsets)) return null;
-      if (backupTasks.length === 0 && backupMindsets.length === 0 && !backup.plan) return null;
-      return {
-        tasks: backup.tasks,
-        plan: typeof backup.plan === 'string' ? backup.plan : '',
-        mindsets: backup.mindsets,
-        backedUpAt: backup.backedUpAt || null
-      };
-    } catch {
-      return null;
-    }
+      const legacy = { tasks: localStorage.getItem('daily_tasks') || '[]', plan: localStorage.getItem('daily_tasks_plan') || '', mindsets: localStorage.getItem('daily_tasks_mindset') || '[]' };
+      add(legacy, '旧版本地数据');
+    } catch {}
+    return choices;
   }
 
   function updateBackupControl() {
     const button = document.getElementById('restoreBackupBtn');
-    if (button) button.style.display = latestBackup ? 'inline-flex' : 'none';
+    button.style.display = recoveryChoices().length ? 'inline-flex' : 'none';
+    button.disabled = !firestoreReady || pendingWrites > 0;
+    document.getElementById('importBackupBtn').disabled = !user || !firestoreReady || pendingWrites > 0;
   }
 
-  function enqueueFirestoreWrite(uid, sessionId, payload, backupCurrent = true) {
-    firestoreSaveQueue = firestoreSaveQueue
-      .catch(() => {})
-      .then(async () => {
-        if (!user || user.uid !== uid || syncSession !== sessionId || !firestoreReady) return false;
-        await db.runTransaction(async transaction => {
-          const docRef = getDocRef(uid);
-          const currentDoc = await transaction.get(docRef);
-          if (!user || user.uid !== uid || syncSession !== sessionId || !firestoreReady) {
-            throw new Error('sync-session-changed');
-          }
+  function updateSyncControls() {
+    const editable = Boolean(user && firestoreReady && !writeBlocked);
+    document.querySelectorAll('#taskInput,#addBtn,#detailsBtn,#mindsetInput,#mindsetAddBtn,#planText,#modalSubmit,[data-new-task],[data-add-type],.task-item button,.task-item input,.mindset-item button').forEach(control => { control.disabled = !editable; });
+    document.getElementById('clearBtn').disabled = !editable || !tasks.some(task => task.done);
+    updateBackupControl();
+  }
 
-          const writeData = Object.assign({}, payload);
-          if (currentDoc.exists && backupCurrent) {
-            const currentData = currentDoc.data();
-            const nextData = Object.assign({}, currentData, writeData);
-            if (hasRecoverableData(nextData)) {
-              writeData.backup = buildBackup(nextData);
-            } else if (currentData.backup) {
-              writeData.backup = currentData.backup;
-            } else if (hasRecoverableData(currentData)) {
-              writeData.backup = buildBackup(currentData);
-            }
-          }
-          transaction.set(docRef, writeData, { merge: true });
-        });
-        return true;
-      })
-      .catch(e => {
-        if (e.message !== 'sync-session-changed') console.error('Sync error:', e);
-        return false;
+  function syncStatus(message) {
+    document.getElementById('syncStatus').textContent = message + (localBackupFailed ? '；本地备份失败，请导出备份' : '');
+    updateSyncControls();
+  }
+
+  function canEditData() { return Boolean(user && firestoreReady && !writeBlocked); }
+
+  function applyData(data, forcePlan = false) {
+    const nextTasks = JSON.parse(data.tasks), nextMindsets = JSON.parse(data.mindsets);
+    if (JSON.stringify(tasks) !== data.tasks) { tasks = nextTasks; render(); }
+    if (JSON.stringify(mindsets) !== data.mindsets) { mindsets = nextMindsets; renderMindsets(); }
+    if (planText && (forcePlan || (!planDirty && !isPlanComposing))) {
+      planText.value = data.plan; autoResize(planText); updatePlanWordCount();
+    }
+    updateSyncControls();
+  }
+
+  function isNetworkError(error) {
+    return ['unavailable', 'deadline-exceeded', 'aborted', 'cancelled', 'internal', 'unknown'].includes(error?.code);
+  }
+
+  function clearSyncTimers() {
+    clearTimeout(readTimer); clearTimeout(retryTimer); readTimer = null; retryTimer = null;
+  }
+
+  function scheduleSyncRetry() {
+    if (!user || retryTimer || blockReason === 'conflict' || blockReason === 'invalid' || blockReason === 'permanent') return;
+    const uid = user.uid, sessionId = syncSession;
+    const delay = Math.min(1000 * 2 ** Math.min(retryAttempt++, 5), 30000);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!user || user.uid !== uid || syncSession !== sessionId) return;
+      if (pendingWrites > 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)) { scheduleSyncRetry(); return; }
+      subscribeFirestore();
+    }, delay);
+  }
+
+  function acknowledgeDraft(fields) {
+    writeRecovery(record => {
+      const draft = memoryDraft || record.drafts[syncClientId];
+      if (!draft || !Array.isArray(draft.dirtyFields) || !draft.base) return;
+      for (const field of fields) draft.base[field] = serverData[field];
+      draft.baseExists = serverExists;
+      draft.dirtyFields = draft.dirtyFields.filter(field => draft[field] !== serverData[field]);
+      for (const field of dataFields) if (!draft.dirtyFields.includes(field)) draft[field] = serverData[field];
+      if (!draft.dirtyFields.length) { delete record.drafts[syncClientId]; memoryDraft = null; }
+      else { record.drafts[syncClientId] = draft; memoryDraft = draft; }
+    });
+  }
+
+  function resumePendingDraft() {
+    if (!resumeRequested || isPlanComposing) return false;
+    const draft = memoryDraft || readRecovery().drafts[syncClientId];
+    if (!draft?.retryable) { resumeRequested = false; return false; }
+    if (!Array.isArray(draft.dirtyFields) || !draft.dirtyFields.length || !draft.base
+      || !['', 'network'].includes(blockReason) || pendingWrites || !firestoreReady) return false;
+    let data, base;
+    try { data = readData(draft); base = readData(draft.base); } catch { return false; }
+    if (typeof draft.baseExists !== 'boolean' || draft.dirtyFields.some(field => !dataFields.includes(field))) return false;
+    const fields = draft.dirtyFields.filter(field => data[field] !== serverData[field]);
+    if (!fields.length) {
+      memoryDraft = null; resumeRequested = false; writeRecovery(record => { delete record.drafts[syncClientId]; });
+      writeBlocked = false; blockReason = ''; planDirty = false; planBase = null; retryAttempt = 0;
+      applyData(serverData, true); syncStatus('已保存');
+      return true;
+    }
+    const desired = Object.assign({}, serverData, Object.fromEntries(fields.map(field => [field, data[field]])));
+    if (serverExists !== draft.baseExists || fields.some(field => serverData[field] !== base[field])) {
+      writeBlocked = true; blockReason = 'conflict';
+      applyData(desired, true);
+      syncStatus('云端已有新版本，未覆盖；本地草稿已保留，请从备份核对恢复');
+      return true;
+    }
+    writeBlocked = false; blockReason = '';
+    queuedData = Object.assign({}, serverData); queuedExists = serverExists;
+    planDirty = fields.includes('plan'); planBase = planDirty ? serverData.plan : null;
+    applyData(desired, true);
+    resumeRequested = false; saveToFirestore(fields);
+    return true;
+  }
+
+  function enqueueFirestoreWrite(uid, sessionId, payload, backupCurrent = true, expected = { exists: serverExists, data: serverData }) {
+    const generation = writeGeneration;
+    firestoreSaveQueue = firestoreSaveQueue.catch(() => null).then(async () => {
+      if (!user || user.uid !== uid || syncSession !== sessionId || !firestoreReady || generation !== writeGeneration || (writeBlocked && backupCurrent)) return null;
+      let committed, writeTimer;
+      const request = db.runTransaction(async transaction => {
+        const docRef = getDocRef(uid), currentDoc = await transaction.get(docRef);
+        if (!user || user.uid !== uid || syncSession !== sessionId || !firestoreReady || generation !== writeGeneration) throw new Error('sync-session-changed');
+        const currentRaw = currentDoc.exists ? currentDoc.data() : emptyData();
+        const current = Object.fromEntries(dataFields.map(field => [field, currentRaw[field]]));
+        if (backupCurrent) readData(current);
+        if (currentDoc.exists && dataFields.filter(field => Object.prototype.hasOwnProperty.call(payload, field)).every(field => current[field] === payload[field])) {
+          committed = { data: readData(current), backup: currentRaw.backup, history: Array.isArray(currentRaw.recoveryHistory) ? currentRaw.recoveryHistory : [] };
+          return;
+        }
+        // Compare with the version actually edited, including queued edits from this page.
+        if (currentDoc.exists !== expected.exists || dataFields.some(field => Object.prototype.hasOwnProperty.call(payload, field) && JSON.stringify(current[field]) !== JSON.stringify(expected.data[field]))) throw new Error('sync-conflict');
+        const next = readData(Object.assign({}, current, payload));
+        const history = historyVersions([hasRecoverableData(current) ? buildBackup(current) : null, currentRaw.backup, ...(Array.isArray(currentRaw.recoveryHistory) ? currentRaw.recoveryHistory : [])], 240000);
+        const writeData = Object.assign({}, currentDoc.exists ? payload : next, { recoveryHistory: history, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        if (backupCurrent && hasRecoverableData(current)) writeData.backup = buildBackup(current);
+        const backup = writeData.backup || currentRaw.backup;
+        if (new TextEncoder().encode(JSON.stringify({ next, backup, history })).length > 900000) throw new Error('数据过大，请先导出备份');
+        transaction.set(docRef, writeData, { merge: true });
+        committed = { data: next, backup, history };
       });
+      try {
+        await Promise.race([request, new Promise((resolve, reject) => {
+          writeTimer = setTimeout(() => {
+            if (user && user.uid === uid && syncSession === sessionId && generation === writeGeneration) writeGeneration++;
+            const error = new Error('write-timeout'); error.code = 'deadline-exceeded'; reject(error);
+          }, 12000);
+        })]);
+        return generation === writeGeneration ? committed : null;
+      } finally { clearTimeout(writeTimer); }
+    }).catch(error => {
+      if (user && user.uid === uid && syncSession === sessionId && error.message !== 'sync-session-changed') {
+        writeBlocked = true;
+        blockReason = error.message === 'sync-conflict' ? 'conflict' : isNetworkError(error) ? 'network' : 'permanent';
+        if (blockReason === 'network') {
+          resumeRequested = true; writeGeneration++;
+          syncStatus('保存未确认，已停止覆盖；网络恢复后核对版本并自动重试');
+          scheduleSyncRetry();
+        } else syncStatus(blockReason === 'conflict' ? '检测到其他页面的新版本，已停止覆盖；本地草稿保留，请从备份核对恢复' : '保存失败，已停止覆盖；请检查权限或数据，草稿可从备份恢复');
+      }
+      return null;
+    });
     return firestoreSaveQueue;
   }
 
-  function saveToFirestore(fields) {
-    if (!user || !firestoreReady) return Promise.resolve(false);
-
-    const uid = user.uid;
-    const sessionId = syncSession;
-    const payload = {
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    };
-    const fieldSet = fields || ['tasks', 'plan', 'mindsets'];
-    if (fieldSet.includes('tasks')) payload.tasks = JSON.stringify(tasks);
-    if (fieldSet.includes('plan')) payload.plan = planText ? planText.value : '';
-    if (fieldSet.includes('mindsets')) payload.mindsets = JSON.stringify(mindsets);
-
-    const revision = ++saveRevision;
-    const status = document.getElementById('syncStatus');
-    status.textContent = '正在保存…';
-    return enqueueFirestoreWrite(uid, sessionId, payload).then(saved => {
-      if (syncSession === sessionId && revision === saveRevision) {
-        status.textContent = saved ? '已保存' : '保存失败，请检查网络后重试';
-        if (fieldSet.includes('plan') && planHint) planHint.textContent = saved ? '已保存' : '保存失败';
+  function saveToFirestore(fields = dataFields) {
+    if (!canEditData()) return Promise.resolve(false);
+    const uid = user.uid, sessionId = syncSession;
+    const desired = { tasks: JSON.stringify(tasks), plan: planText ? planText.value : '', mindsets: JSON.stringify(mindsets) };
+    const payload = Object.fromEntries(fields.map(field => [field, desired[field]]));
+    const expected = { exists: queuedExists, data: Object.assign({}, queuedData) };
+    if (fields.includes('plan') && planBase !== null) expected.data.plan = planBase;
+    queuedData = Object.assign({}, queuedData, payload); queuedExists = true;
+    rememberDraft(desired, fields);
+    if (fields.includes('plan')) planBase = payload.plan;
+    pendingWrites++; syncStatus('正在保存…');
+    return enqueueFirestoreWrite(uid, sessionId, payload, true, expected).then(result => {
+      if (!user || user.uid !== uid || syncSession !== sessionId) return false;
+      pendingWrites--;
+      if (result) {
+        serverData = result.data; serverExists = true; cloudHistory = result.history;
+        latestBackup = parseBackup({ backup: result.backup }); rememberData(serverData);
+        acknowledgeDraft(fields); retryAttempt = 0;
+        if (fields.includes('plan') && planText.value === payload.plan) { planDirty = false; planBase = null; }
+      } else { writeBlocked = true; if (!blockReason) blockReason = 'network'; if (blockReason === 'network') resumeRequested = true; }
+      if (pendingWrites === 0) {
+        queuedData = Object.assign({}, serverData); queuedExists = serverExists;
+        if (result && !writeBlocked) {
+          applyData(serverData);
+          syncStatus('已保存');
+          if (planHint && fields.includes('plan')) planHint.textContent = '已保存';
+        } else if (blockReason === 'network') {
+          syncStatus('保存未确认，已停止覆盖；网络恢复后核对版本并自动重试'); scheduleSyncRetry();
+        }
       }
-      return saved;
+      updateSyncControls();
+      return Boolean(result);
     });
+  }
+
+  function watchServerRead(uid, sessionId, readId) {
+    clearTimeout(readTimer);
+    readTimer = setTimeout(() => {
+      readTimer = null;
+      if (!user || user.uid !== uid || syncSession !== sessionId || readId !== readGeneration) return;
+      firestoreReady = false; resumeRequested = true;
+      syncStatus('云端请求超时，已有内容保留；正在自动重试'); scheduleSyncRetry();
+    }, 10000);
   }
 
   function subscribeFirestore() {
+    clearTimeout(retryTimer); retryTimer = null;
     if (unsubFirestore) unsubFirestore();
     firestoreReady = false;
-    const uid = user.uid;
-    const sessionId = syncSession;
-    return new Promise(resolve => {
-      let initialSnapshot = true;
-      let initialSnapshotReady = false;
-      const finishInitialSnapshot = ready => {
-        if (!initialSnapshot) return;
-        initialSnapshot = false;
-        if (user && user.uid === uid && syncSession === sessionId) firestoreReady = ready;
-        resolve(ready);
-      };
-
-      unsubFirestore = getDocRef(uid).onSnapshot(async doc => {
-        if (!user || user.uid !== uid || syncSession !== sessionId) return;
-
-      var changed = false;
+    const uid = user.uid, sessionId = syncSession, readId = ++readGeneration;
+    watchServerRead(uid, sessionId, readId);
+    syncStatus('正在核对云端数据，暂不可编辑…');
+    unsubFirestore = getDocRef(uid).onSnapshot({ includeMetadataChanges: true }, doc => {
+      if (!user || user.uid !== uid || syncSession !== sessionId || readId !== readGeneration) return;
+      if (doc.metadata?.hasPendingWrites) return;
+      if (doc.metadata?.fromCache !== false) {
+        firestoreReady = false; resumeRequested = true;
+        if (readTimer === null) watchServerRead(uid, sessionId, readId);
+        syncStatus('云端尚未确认，当前只读；不会用空缓存覆盖数据');
+        return;
+      }
       try {
-        if (doc.exists) {
-          var d = doc.data();
-          latestBackup = parseBackup(d);
-          var newTasks = Object.prototype.hasOwnProperty.call(d, 'tasks')
-            ? JSON.parse(d.tasks || '[]')
-            : tasks;
-          var newMindsets = Object.prototype.hasOwnProperty.call(d, 'mindsets')
-            ? JSON.parse(d.mindsets || '[]')
-            : mindsets;
-          if (!Array.isArray(newTasks) || !Array.isArray(newMindsets)) {
-            throw new Error('Firestore 数据格式无效');
-          }
-          if (JSON.stringify(newTasks) !== JSON.stringify(tasks)) {
-            tasks = newTasks;
-            changed = true;
-          }
-          if (JSON.stringify(newMindsets) !== JSON.stringify(mindsets)) {
-            mindsets = newMindsets;
-            changed = true;
-          }
-          if (planText) {
-            var newPlan = Object.prototype.hasOwnProperty.call(d, 'plan') ? (d.plan || '') : planText.value;
-            if (newPlan !== planText.value && document.activeElement !== planText && !isPlanComposing) {
-              planText.value = newPlan;
-              changed = true;
+        clearSyncTimers();
+        const raw = doc.exists ? doc.data() : emptyData();
+        const incoming = readData(raw);
+        const sameServerVersion = dataEqual(incoming, serverData);
+        serverData = incoming; serverExists = doc.exists;
+        latestBackup = parseBackup(raw);
+        cloudHistory = historyVersions(Array.isArray(raw.recoveryHistory) ? raw.recoveryHistory : [], 240000);
+        firestoreReady = true;
+        if (pendingWrites === 0) {
+          const cached = localSnapshot();
+          if (doc.exists) rememberData(incoming);
+          if (resumePendingDraft()) return;
+          if (!writeBlocked) retryAttempt = 0;
+          queuedData = Object.assign({}, incoming); queuedExists = doc.exists;
+          if (!doc.exists && cached && hasRecoverableData(cached)) {
+            writeBlocked = true; blockReason = 'invalid'; applyData(readData(cached));
+            syncStatus('云端记录不存在，已保留本地内容；请从备份恢复');
+          } else {
+            applyData(incoming); if (!doc.exists) rememberData(incoming);
+            if (!writeBlocked) {
+              const previousStatus = document.getElementById('syncStatus').textContent;
+              syncStatus(sameServerVersion && previousStatus.startsWith('已保存') ? '已保存' : sameServerVersion && previousStatus.startsWith('已恢复') ? '已恢复所选备份' : '已与云端核对');
             }
           }
-        } else {
-          latestBackup = null;
-          var migrated = await migrateLocalData(uid);
-          if (migrated) {
-            changed = true;
-          } else {
-            // 新用户（或首次登录）：没有旧本地数据时，以空白状态开始
-            tasks = [];
-            mindsets = [];
-            if (planText) planText.value = '';
-            changed = true;
-            await getDocRef(uid).set({
-              tasks: JSON.stringify(tasks),
-              plan: '',
-              mindsets: JSON.stringify(mindsets),
-              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true });
-          }
         }
-        if (changed || initialSnapshot) {
-          render();
-          if (typeof renderMindsets === 'function') renderMindsets();
-          if (planText) { autoResize(planText); updatePlanWordCount(); }
-        }
-        updateBackupControl();
-        initialSnapshotReady = true;
-      } catch (e) {
-        console.error('Firestore data load error:', e);
-      } finally {
-        finishInitialSnapshot(initialSnapshotReady);
+        updateSyncControls();
+      } catch {
+        // A confirmed but malformed document may only be repaired by explicit recovery.
+        const raw = doc.exists ? doc.data() : emptyData();
+        serverData = Object.fromEntries(dataFields.map(field => [field, raw[field]]));
+        serverExists = doc.exists;
+        latestBackup = parseBackup(raw);
+        cloudHistory = historyVersions(Array.isArray(raw.recoveryHistory) ? raw.recoveryHistory : [], 240000);
+        firestoreReady = true; writeBlocked = true; blockReason = 'invalid';
+        syncStatus('云端数据格式异常，已停止编辑；请从备份恢复');
       }
-    }, err => {
-      console.error('Firestore subscription error:', err);
-      finishInitialSnapshot(false);
-    });
+    }, error => {
+      if (!user || user.uid !== uid || syncSession !== sessionId || readId !== readGeneration) return;
+      clearTimeout(readTimer); readTimer = null; firestoreReady = false;
+      if (isNetworkError(error)) {
+        resumeRequested = true;
+        syncStatus('云端加载失败，已有内容保留；正在自动重试'); scheduleSyncRetry();
+      } else { blockReason = 'permanent'; writeBlocked = true; syncStatus('云端读取被拒绝，已有内容保留；请检查账号或权限'); }
     });
   }
 
-  // ===== Local Data Migration =====
-  async function migrateLocalData(uid) {
-    const localTasks = localStorage.getItem('daily_tasks');
-    const localPlan = localStorage.getItem('daily_tasks_plan');
-    const localMindsets = localStorage.getItem('daily_tasks_mindset');
-    if (!localTasks && !localPlan && !localMindsets) return false;
+  async function restoreLatestBackup() {
+    if (!user || !firestoreReady || pendingWrites) return;
+    const uid = user.uid, sessionId = syncSession, choices = recoveryChoices();
+    if (!choices.length) return;
+    const options = choices.map((choice, i) => '<option value="' + i + '">' + escapeHtml(choice.label + ' · ' + new Date(choice.data.backedUpAt).toLocaleString('zh-CN') + ' · ' + JSON.parse(choice.data.tasks).length + ' 项任务 / ' + JSON.parse(choice.data.mindsets).length + ' 条思维模式') + '</option>').join('');
+    const confirmed = await showConfirmDialog('<label for="recoveryVersion">选择要恢复的版本</label><select id="recoveryVersion">' + options + '</select><p>将恢复该版本的任务、长期规划和思维模式。当前云端版本会先保留到历史备份。</p>', '恢复所选版本');
+    if (!confirmed || !user || user.uid !== uid || syncSession !== sessionId || !firestoreReady) return;
+    const choice = choices[Number(document.getElementById('recoveryVersion').value)];
+    if (!choice) return;
+    await restoreData(readData(choice.data), uid, sessionId);
+  }
 
-    if (localTasks || localPlan || localMindsets) {
-      try { if (localTasks) tasks = JSON.parse(localTasks); } catch {}
-      try { if (localMindsets) mindsets = JSON.parse(localMindsets); } catch {}
-      if (planText && localPlan) planText.value = localPlan;
-      try {
-        await getDocRef(uid).set({
-          tasks: JSON.stringify(tasks),
-          plan: planText ? planText.value : '',
-          mindsets: JSON.stringify(mindsets),
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        }, { merge: true });
-        localStorage.removeItem('daily_tasks');
-        localStorage.removeItem('daily_tasks_plan');
-        localStorage.removeItem('daily_tasks_mindset');
-        return true;
-      } catch (e) {
-        console.error('数据迁移写入失败:', e);
-        throw e;
-      }
+  async function restoreData(data, uid, sessionId) {
+    if (!user || user.uid !== uid || syncSession !== sessionId || !firestoreReady || pendingWrites) return;
+    // A confirmed restore is the latest user intent. Archive an earlier draft instead of replaying it later.
+    writeRecovery(record => {
+      const previous = memoryDraft || record.drafts[syncClientId];
+      if (previous) record.history = historyVersions([previous, ...record.history], 2000000);
+      record.history = historyVersions([buildBackup(data), ...record.history], 2000000);
+      delete record.drafts[syncClientId];
+    });
+    memoryDraft = null; planBase = null; planDirty = false;
+    rememberDraft(data, dataFields);
+    clearSyncTimers(); writeGeneration++;
+    writeBlocked = true; blockReason = 'restore'; resumeRequested = false;
+    pendingWrites++; applyData(data, true); syncStatus('正在恢复…');
+    const result = await enqueueFirestoreWrite(uid, sessionId, data, false);
+    if (!user || user.uid !== uid || syncSession !== sessionId) return;
+    pendingWrites--;
+    if (result) {
+      serverData = result.data; serverExists = true; queuedData = Object.assign({}, serverData); queuedExists = true;
+      cloudHistory = result.history; latestBackup = parseBackup({ backup: result.backup });
+      writeBlocked = false; blockReason = ''; retryAttempt = 0; resumeRequested = false; planDirty = false; planBase = null;
+      acknowledgeDraft(dataFields);
+      rememberData(serverData); applyData(serverData, true); syncStatus('已恢复所选备份');
+      if (planHint) planHint.textContent = '已恢复所选备份';
+    } else if (blockReason === 'restore') {
+      blockReason = 'network'; resumeRequested = true;
+      syncStatus('恢复未确认，备份内容保留；联网核对后自动重试'); scheduleSyncRetry();
     }
-    return false;
+    updateSyncControls();
   }
+
+  async function importBackup(event) {
+    const file = event.target.files?.[0]; event.target.value = '';
+    if (!file || !user || !firestoreReady || pendingWrites) return;
+    const uid = user.uid, sessionId = syncSession;
+    let data;
+    try {
+      if (file.size > 20000000) throw new Error('file-too-large');
+      const parsed = JSON.parse(await file.text());
+      data = readData(parsed.current || parsed);
+    } catch { syncStatus('备份文件格式不正确或过大，未改动现有数据'); return; }
+    if (!user || user.uid !== uid || syncSession !== sessionId) return;
+    const confirmed = await showConfirmDialog('将导入文件中的 ' + JSON.parse(data.tasks).length + ' 项任务、' + JSON.parse(data.mindsets).length + ' 条思维模式及长期规划。<br>当前云端内容会先保留到历史备份。', '确认导入备份');
+    if (confirmed) await restoreData(data, uid, sessionId);
+  }
+
+  function exportBackup() {
+    if (!user) return;
+    const current = { tasks: JSON.stringify(tasks), mindsets: JSON.stringify(mindsets), plan: planText ? planText.value : '' };
+    const record = readRecovery();
+    if (memoryDraft) record.drafts[syncClientId] = memoryDraft;
+    const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), current, history: record.history, drafts: record.drafts, cloudHistory }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = '任务清单备份-' + new Date().toISOString().slice(0, 10) + '.json'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  window.addEventListener('offline', () => { if (user) { firestoreReady = false; resumeRequested = true; syncStatus('网络已断开，当前只读；已有内容和备份保留'); } });
+  window.addEventListener('online', () => {
+    if (user && (!firestoreReady || blockReason === 'network') && ['', 'network'].includes(blockReason)) {
+      syncStatus('网络已连接，正在核对云端版本；暂不可编辑');
+      if (!pendingWrites) subscribeFirestore(); else scheduleSyncRetry();
+    }
+  });
 
   // ===== Task Operations =====
   let currentType = 'daily';
-
-  function saveTasks() { saveToFirestore(['tasks']); }
-
-  async function restoreLatestBackup() {
-    if (!latestBackup || !user || !firestoreReady) return;
-    const confirmed = await showConfirmDialog(
-      '将用最近安全备份覆盖当前任务、长期规划和思维模式。<br>确定要恢复吗？',
-      '恢复备份'
-    );
-    if (!confirmed) return;
-
-    const button = document.getElementById('restoreBackupBtn');
-    if (button) {
-      button.disabled = true;
-      button.textContent = '恢复中…';
-    }
-
-    try {
-      const restoredTasks = JSON.parse(latestBackup.tasks);
-      const restoredMindsets = JSON.parse(latestBackup.mindsets);
-      if (!Array.isArray(restoredTasks) || !Array.isArray(restoredMindsets)) throw new Error('备份数据格式无效');
-
-      const uid = user.uid;
-      const sessionId = syncSession;
-      const restored = await enqueueFirestoreWrite(uid, sessionId, {
-        tasks: latestBackup.tasks,
-        plan: latestBackup.plan,
-        mindsets: latestBackup.mindsets,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, false);
-      if (!restored || !user || user.uid !== uid || syncSession !== sessionId) return;
-
-      tasks = restoredTasks;
-      mindsets = restoredMindsets;
-      if (planText) planText.value = latestBackup.plan;
-      render();
-      if (typeof renderMindsets === 'function') renderMindsets();
-      if (planText) { autoResize(planText); updatePlanWordCount(); }
-      if (planHint) planHint.textContent = '已恢复最近备份';
-    } catch (e) {
-      console.error('Backup restore error:', e);
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = '恢复最近备份';
-      }
-    }
-  }
+  function saveTasks() { return saveToFirestore(['tasks']); }
 
   function render() {
     const dailyList = document.getElementById('dailyList');
@@ -707,7 +895,7 @@
     dailyCompletedCount.textContent = dailyDone.length || '';
     tempCompletedCount.textContent = tempDone.length || '';
     totalInfo.textContent = user ? user.email : '';
-    document.getElementById('clearBtn').disabled = done === 0;
+    document.getElementById('clearBtn').disabled = !canEditData() || done === 0;
     document.getElementById('dailyCompletedSection').hidden = dailyDone.length === 0;
     document.getElementById('tempCompletedSection').hidden = tempDone.length === 0;
 
@@ -732,6 +920,7 @@
     tempCompletedList.innerHTML = tempDone.length === 0
       ? ''
       : tempDone.map(t => renderItem(t)).join('');
+    updateSyncControls();
   }
 
   function renderItem(task) {
@@ -753,6 +942,7 @@
   function escapeAttr(value) { return escapeHtml(String(value)).replace(/"/g, '&quot;'); }
 
   function quickAddTask() {
+    if (!canEditData()) return;
     const input = document.getElementById('taskInput');
     const text = input.value.trim();
     if (!text) { input.focus(); return; }
@@ -769,6 +959,7 @@
   let modalUsesDraft = false;
 
   function openAddModal(type) {
+    if (!canEditData()) return;
     modalUsesDraft = typeof type !== 'string';
     document.getElementById('modalType').value = modalUsesDraft ? currentType : type;
     modalReturnFocus = document.activeElement;
@@ -786,6 +977,7 @@
   }
 
   function openEditModal(id) {
+    if (!canEditData()) return;
     var task = tasks.find(function(t) { return t.id === id; });
     if (!task) return;
     modalReturnFocus = document.activeElement;
@@ -808,6 +1000,7 @@
   }
 
   function submitModal() {
+    if (!canEditData()) return;
     var title = document.getElementById('modalInput1').value.trim();
     if (!title) {
       var inp = document.getElementById('modalInput1');
@@ -865,6 +1058,7 @@
   }
 
   function toggleTask(id) {
+    if (!canEditData()) return;
     const task = tasks.find(t => t.id === id);
     if (!task) return;
     const list = document.querySelector('li[data-id="' + CSS.escape(id) + '"]').closest('ul');
@@ -898,6 +1092,7 @@
     toastTimer = setTimeout(() => { document.getElementById('toast').hidden = true; undoAction = null; }, 8000);
   }
   document.getElementById('undoBtn').addEventListener('click', () => {
+    if (!canEditData()) return;
     if (undoAction) undoAction();
     undoAction = null;
     clearTimeout(toastTimer);
@@ -906,6 +1101,7 @@
   });
 
   function deleteTask(id) {
+    if (!canEditData()) return;
     const index = tasks.findIndex(t => t.id === id);
     if (index < 0) return;
     const [removed] = tasks.splice(index, 1);
@@ -924,6 +1120,7 @@
   let mindsetDragSourceId = null;
 
   document.addEventListener('dragstart', function(e) {
+    if (!canEditData()) { e.preventDefault(); return; }
     if (e.target.closest('.inline-edit-input')) {
       e.preventDefault();
       return;
@@ -979,6 +1176,7 @@
   });
 
   document.addEventListener('drop', function(e) {
+    if (!canEditData()) { e.preventDefault(); return; }
     e.preventDefault();
     document.querySelectorAll('.drag-over, .dragging').forEach(el => el.classList.remove('drag-over', 'dragging'));
 
@@ -1016,6 +1214,7 @@
   let editingId = null;
 
   function startInlineEdit(id) {
+    if (!canEditData()) return;
     const task = tasks.find(t => t.id === id);
     if (!task || task.done) return;
     if (editingId === id) return;
@@ -1054,6 +1253,7 @@
   }
 
   function finishInlineEdit(id, save) {
+    if (save && !canEditData()) save = false;
     if (editingId !== id) return;
     editingId = null;
 
@@ -1088,6 +1288,7 @@
   function showConfirmDialog(message, okText) {
     var overlay = document.getElementById('confirmOverlay');
     var msgEl = document.getElementById('confirmMessage');
+    overlay.querySelector('[role="dialog"]').setAttribute('aria-label', okText || '确认操作');
     var cancelBtn = document.getElementById('confirmCancelBtn');
     var okBtn = document.getElementById('confirmOkBtn');
 
@@ -1121,6 +1322,7 @@
   }
 
   function resetCompletedTasks() {
+    if (!canEditData()) return;
     tasks = tasks.map(t => {
       if (t.done && t.type === 'daily') t.done = false;
       return t;
@@ -1226,7 +1428,8 @@
 
 
   auth.onAuthStateChanged(u => {
-    const sessionId = ++syncSession;
+    ++syncSession;
+    clearSyncTimers(); writeGeneration++; memoryDraft = null; resumeRequested = true;
     clearTimeout(toastTimer);
     undoAction = null;
     document.getElementById('toast').hidden = true;
@@ -1244,14 +1447,19 @@
       planWordCount = document.getElementById('planWordCount');
       document.getElementById('dateDisplay').textContent = formatDate();
       if (planText) planText.value = '';
-      subscribeFirestore().then(ready => {
-        if (ready && user && user.uid === u.uid && syncSession === sessionId) {
-          setupPlanListeners();
-          setupTaskListeners();
-        }
-      });
+      serverData = null; queuedData = null; serverExists = false; queuedExists = false;
+      pendingWrites = 0; writeBlocked = false; blockReason = ''; retryAttempt = 0; cloudHistory = [];
+      clearTimeout(planTimer); planDirty = false; planBase = null; isPlanComposing = false;
+      render(); renderMindsets();
+      const cached = localSnapshot();
+      if (cached) applyData(readData(cached), true);
+      setupPlanListeners();
+      setupTaskListeners();
+      subscribeFirestore();
     } else {
-      user = null;
+      clearTimeout(planTimer); planDirty = false; planBase = null; isPlanComposing = false;
+      user = null; tasks = []; mindsets = [];
+      if (planText) planText.value = '';
       latestBackup = null;
       updateBackupControl();
       firestoreReady = false;
@@ -1347,9 +1555,14 @@
       updatePlanWordCount();
       updateOverview();
       if (!shouldSave) return;
-      planHint.textContent = '自动保存';
+      if (!planDirty) planBase = queuedData ? queuedData.plan : serverData?.plan;
+      planDirty = true;
+      rememberDraft({ tasks: JSON.stringify(tasks), plan: planText.value, mindsets: JSON.stringify(mindsets) }, ['plan']);
+      updateBackupControl();
+      planHint.textContent = '已保留本地草稿，等待保存';
       planHint.className = 'plan-save-hint';
       clearTimeout(planTimer);
+      if (resumeRequested && firestoreReady && resumePendingDraft()) return;
       planTimer = setTimeout(() => saveToFirestore(['plan']), 500);
     }
 
@@ -1365,7 +1578,7 @@
       handlePlanInput(!(e.isComposing || isPlanComposing));
     });
     planText.addEventListener('blur', function() {
-      if (isPlanComposing) return;
+      if (isPlanComposing || !planDirty) return;
       clearTimeout(planTimer);
       saveToFirestore(['plan']);
     });
@@ -1437,6 +1650,9 @@
 
     document.getElementById('clearBtn').addEventListener('click', clearCompleted);
     document.getElementById('restoreBackupBtn').addEventListener('click', restoreLatestBackup);
+    document.getElementById('exportBackupBtn').addEventListener('click', exportBackup);
+    document.getElementById('importBackupBtn').addEventListener('click', () => document.getElementById('backupFileInput').click());
+    document.getElementById('backupFileInput').addEventListener('change', importBackup);
 
     document.querySelectorAll('.type-btn').forEach(btn => {
       btn.addEventListener('click', function() {
@@ -1488,24 +1704,27 @@
 
     if (mindsets.length === 0) {
       list.innerHTML = '<li class="mindset-empty">还没有记录。先写下一条你今天最想坚持的思维原则。</li>';
+      updateSyncControls();
       return;
     }
 
     list.innerHTML = mindsets.map((m, i) =>
-      '<li class="mindset-item" draggable="true" data-mid="' + m.id + '">'
+      '<li class="mindset-item" draggable="true" data-mid="' + escapeAttr(m.id) + '">'
         + '<span class="drag-handle" aria-hidden="true">' + icon('grip') + '</span>'
         + '<span class="mindset-num">#' + (i + 1) + '</span>'
         + '<span class="mindset-text">' + escapeHtml(m.text) + '</span>'
         + '<span class="mindset-actions">'
-          + (i > 0 ? '<button class="move-up" data-mup="' + m.id + '" title="上移" aria-label="上移">' + icon('up') + '</button>' : '')
-          + (i < mindsets.length - 1 ? '<button class="move-down" data-mdown="' + m.id + '" title="下移" aria-label="下移">' + icon('down') + '</button>' : '')
-          + '<button class="mindset-del" data-mdel="' + m.id + '" title="删除" aria-label="删除思维模式">' + icon('delete') + '</button>'
+          + (i > 0 ? '<button class="move-up" data-mup="' + escapeAttr(m.id) + '" title="上移" aria-label="上移">' + icon('up') + '</button>' : '')
+          + (i < mindsets.length - 1 ? '<button class="move-down" data-mdown="' + escapeAttr(m.id) + '" title="下移" aria-label="下移">' + icon('down') + '</button>' : '')
+          + '<button class="mindset-del" data-mdel="' + escapeAttr(m.id) + '" title="删除" aria-label="删除思维模式">' + icon('delete') + '</button>'
         + '</span>'
       + '</li>'
     ).join('');
+    updateSyncControls();
   }
 
   function addMindset() {
+    if (!canEditData()) return;
     const input = document.getElementById('mindsetInput');
     const text = input.value.trim();
     if (!text) return;
@@ -1523,6 +1742,7 @@
   }
 
   function deleteMindset(id) {
+    if (!canEditData()) return;
     const index = mindsets.findIndex(m => m.id === id);
     if (index < 0) return;
     const [removed] = mindsets.splice(index, 1);
@@ -1540,6 +1760,7 @@
   let editingMindsetId = null;
 
   function startMindsetEdit(id) {
+    if (!canEditData()) return;
     const m = mindsets.find(m => m.id === id);
     if (!m) return;
     if (editingMindsetId === id) return;
@@ -1564,6 +1785,7 @@
   }
 
   function finishMindsetEdit(id, save) {
+    if (save && !canEditData()) save = false;
     if (editingMindsetId !== id) return;
     editingMindsetId = null;
 
@@ -1587,6 +1809,7 @@
   });
 
   function moveMindsetUp(id) {
+    if (!canEditData()) return;
     const idx = mindsets.findIndex(m => m.id === id);
     if (idx <= 0) return;
     [mindsets[idx - 1], mindsets[idx]] = [mindsets[idx], mindsets[idx - 1]];
@@ -1595,6 +1818,7 @@
   }
 
   function moveMindsetDown(id) {
+    if (!canEditData()) return;
     const idx = mindsets.findIndex(m => m.id === id);
     if (idx === -1 || idx >= mindsets.length - 1) return;
     [mindsets[idx], mindsets[idx + 1]] = [mindsets[idx + 1], mindsets[idx]];
