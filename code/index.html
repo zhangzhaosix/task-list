@@ -400,13 +400,6 @@
     } catch { return ''; }
   }
 
-  function updateOverview() {
-    const done = tasks.filter(t => t.done).length;
-    const pending = tasks.length - done;
-    document.getElementById('overviewTitle').textContent = !tasks.length
-      ? '写下要做的第一件事。' : pending ? '还有 ' + pending + ' 项待办，一件件来。' : '今天的任务都完成了，休息一下吧。';
-  }
-
   // ===== Firestore: only a confirmed server snapshot can enable writes =====
   const dataFields = ['tasks', 'plan', 'mindsets'];
   const emptyData = () => ({ tasks: '[]', plan: '', mindsets: '[]' });
@@ -422,23 +415,29 @@
 
   function getDocRef(uid) { return db.collection('users').doc(uid || user.uid); }
 
-  function readData(data) {
+  function readItems(value) {
+    const items = JSON.parse(value);
+    if (!Array.isArray(items) || items.some(item => !item || typeof item.id !== 'string'
+      || typeof item.text !== 'string' || !item.text.trim())
+      || new Set(items.map(item => item.id)).size !== items.length) throw new Error('数据格式异常，已停止同步');
+    return items;
+  }
+
+  function readData(data, { requireContent = false } = {}) {
     if (!data || dataFields.some(field => typeof data[field] !== 'string')) throw new Error('数据格式异常，已停止同步');
-    for (const field of ['tasks', 'mindsets']) {
-      const items = JSON.parse(data[field]);
-      if (!Array.isArray(items) || items.some(item => !item || typeof item.id !== 'string'
-        || typeof item.text !== 'string' || !item.text.trim())
-        || new Set(items.map(item => item.id)).size !== items.length) throw new Error('数据格式异常，已停止同步');
-    }
-    const parsedTasks = JSON.parse(data.tasks);
+    const parsedTasks = readItems(data.tasks);
+    const parsedMindsets = readItems(data.mindsets);
     if (parsedTasks.some(item => !['daily', 'temporary'].includes(item.type) || typeof item.done !== 'boolean'
       || ['url', 'note'].some(field => item[field] !== undefined && typeof item[field] !== 'string'))) throw new Error('任务格式异常，已停止同步');
+    if (requireContent && !parsedTasks.length && !parsedMindsets.length && !data.plan.trim()) return null;
     return Object.fromEntries(dataFields.map(field => [field, data[field]]));
   }
 
-  function hasRecoverableData(data) {
-    try { const valid = readData(data); return JSON.parse(valid.tasks).length > 0 || JSON.parse(valid.mindsets).length > 0 || Boolean(valid.plan.trim()); }
-    catch { return false; }
+  function readBackup(data) {
+    try {
+      const valid = readData(data, { requireContent: true });
+      return valid && Object.assign(valid, { backedUpAt: backupTime(data.backedUpAt) || Date.now() });
+    } catch { return null; }
   }
 
   function backupTime(value) {
@@ -447,9 +446,11 @@
       return Number.isFinite(time) && time > 0 ? time : 0;
     } catch { return 0; }
   }
-  function buildBackup(data) { return Object.assign(readData(data), { backedUpAt: backupTime(data.backedUpAt) || Date.now() }); }
-  function parseBackup(data) { try { return hasRecoverableData(data?.backup) ? buildBackup(data.backup) : null; } catch { return null; } }
   function dataEqual(a, b) { return a && b && dataFields.every(field => a[field] === b[field]); }
+
+  function currentData() {
+    return { tasks: JSON.stringify(tasks), mindsets: JSON.stringify(mindsets), plan: planText ? planText.value : '' };
+  }
 
   function readRecovery() {
     try {
@@ -471,8 +472,10 @@
   function historyVersions(items, byteLimit) {
     const result = []; let bytes = 0;
     for (const item of items) {
-      if (!hasRecoverableData(item) || result.some(other => dataEqual(item, other))) continue;
-      const version = buildBackup(item), size = new TextEncoder().encode(JSON.stringify(version)).length;
+      if (result.some(other => dataEqual(item, other))) continue;
+      const version = readBackup(item);
+      if (!version) continue;
+      const size = new TextEncoder().encode(JSON.stringify(version)).length;
       if (bytes + size > byteLimit) continue;
       result.push(version); bytes += size;
       if (result.length === 20) break;
@@ -483,7 +486,7 @@
   function localSnapshot() {
     const record = readRecovery();
     try { return readData(record.current); } catch {
-      const cached = record.history.find(hasRecoverableData);
+      const cached = record.history.find(readBackup);
       return cached ? readData(cached) : null;
     }
   }
@@ -492,7 +495,7 @@
     const valid = readData(data);
     writeRecovery(record => {
       record.current = valid;
-      record.history = historyVersions([buildBackup(valid), ...record.history], 2000000);
+      record.history = historyVersions([valid, ...record.history], 2000000);
     });
   }
 
@@ -519,8 +522,9 @@
     const record = readRecovery(), choices = [];
     if (memoryDraft) record.drafts[syncClientId] = memoryDraft;
     const add = (data, label) => {
-      if (!hasRecoverableData(data) || choices.some(choice => dataEqual(choice.data, data))) return;
-      choices.push({ data: buildBackup(data), label });
+      if (choices.some(choice => dataEqual(choice.data, data))) return;
+      const version = readBackup(data);
+      if (version) choices.push({ data: version, label });
     };
     Object.values(record.drafts).sort((a, b) => backupTime(b?.backedUpAt) - backupTime(a?.backedUpAt)).forEach(data => {
       if (!dataEqual(data, serverData)) add(data, '本地未同步草稿');
@@ -544,7 +548,7 @@
   }
 
   function updateSyncControls() {
-    const editable = Boolean(user && firestoreReady && !writeBlocked);
+    const editable = canEditData();
     document.querySelectorAll('#taskInput,#addBtn,#detailsBtn,#mindsetInput,#mindsetAddBtn,#planText,#modalSubmit,[data-new-task],[data-add-type],.task-item button,.task-item input,.mindset-item button').forEach(control => { control.disabled = !editable; });
     document.getElementById('clearBtn').disabled = !editable || !tasks.some(task => task.done);
     updateBackupControl();
@@ -649,9 +653,10 @@
         // Compare with the version actually edited, including queued edits from this page.
         if (currentDoc.exists !== expected.exists || dataFields.some(field => Object.prototype.hasOwnProperty.call(payload, field) && JSON.stringify(current[field]) !== JSON.stringify(expected.data[field]))) throw new Error('sync-conflict');
         const next = readData(Object.assign({}, current, payload));
-        const history = historyVersions([hasRecoverableData(current) ? buildBackup(current) : null, currentRaw.backup, ...(Array.isArray(currentRaw.recoveryHistory) ? currentRaw.recoveryHistory : [])], 240000);
+        const previous = readBackup(current);
+        const history = historyVersions([previous, currentRaw.backup, ...(Array.isArray(currentRaw.recoveryHistory) ? currentRaw.recoveryHistory : [])], 240000);
         const writeData = Object.assign({}, currentDoc.exists ? payload : next, { recoveryHistory: history, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
-        if (backupCurrent && hasRecoverableData(current)) writeData.backup = buildBackup(current);
+        if (backupCurrent && previous) writeData.backup = previous;
         const backup = writeData.backup || currentRaw.backup;
         if (new TextEncoder().encode(JSON.stringify({ next, backup, history })).length > 900000) throw new Error('数据过大，请先导出备份');
         transaction.set(docRef, writeData, { merge: true });
@@ -684,7 +689,7 @@
   function saveToFirestore(fields = dataFields) {
     if (!canEditData()) return Promise.resolve(false);
     const uid = user.uid, sessionId = syncSession;
-    const desired = { tasks: JSON.stringify(tasks), plan: planText ? planText.value : '', mindsets: JSON.stringify(mindsets) };
+    const desired = currentData();
     const payload = Object.fromEntries(fields.map(field => [field, desired[field]]));
     const expected = { exists: queuedExists, data: Object.assign({}, queuedData) };
     if (fields.includes('plan') && planBase !== null) expected.data.plan = planBase;
@@ -697,7 +702,7 @@
       pendingWrites--;
       if (result) {
         serverData = result.data; serverExists = true; cloudHistory = result.history;
-        latestBackup = parseBackup({ backup: result.backup }); rememberData(serverData);
+        latestBackup = readBackup(result.backup); rememberData(serverData);
         acknowledgeDraft(fields); retryAttempt = 0;
         if (fields.includes('plan') && planText.value === payload.plan) { planDirty = false; planBase = null; }
       } else { writeBlocked = true; if (!blockReason) blockReason = 'network'; if (blockReason === 'network') resumeRequested = true; }
@@ -748,7 +753,7 @@
         const incoming = readData(raw);
         const sameServerVersion = dataEqual(incoming, serverData);
         serverData = incoming; serverExists = doc.exists;
-        latestBackup = parseBackup(raw);
+        latestBackup = readBackup(raw.backup);
         cloudHistory = historyVersions(Array.isArray(raw.recoveryHistory) ? raw.recoveryHistory : [], 240000);
         firestoreReady = true;
         if (pendingWrites === 0) {
@@ -757,8 +762,8 @@
           if (resumePendingDraft()) return;
           if (!writeBlocked) retryAttempt = 0;
           queuedData = Object.assign({}, incoming); queuedExists = doc.exists;
-          if (!doc.exists && cached && hasRecoverableData(cached)) {
-            writeBlocked = true; blockReason = 'invalid'; applyData(readData(cached));
+          if (!doc.exists && readBackup(cached)) {
+            writeBlocked = true; blockReason = 'invalid'; applyData(cached);
             syncStatus('云端记录不存在，已保留本地内容；请从备份恢复');
           } else {
             applyData(incoming); if (!doc.exists) rememberData(incoming);
@@ -774,7 +779,7 @@
         const raw = doc.exists ? doc.data() : emptyData();
         serverData = Object.fromEntries(dataFields.map(field => [field, raw[field]]));
         serverExists = doc.exists;
-        latestBackup = parseBackup(raw);
+        latestBackup = readBackup(raw.backup);
         cloudHistory = historyVersions(Array.isArray(raw.recoveryHistory) ? raw.recoveryHistory : [], 240000);
         firestoreReady = true; writeBlocked = true; blockReason = 'invalid';
         syncStatus('云端数据格式异常，已停止编辑；请从备份恢复');
@@ -807,7 +812,7 @@
     writeRecovery(record => {
       const previous = memoryDraft || record.drafts[syncClientId];
       if (previous) record.history = historyVersions([previous, ...record.history], 2000000);
-      record.history = historyVersions([buildBackup(data), ...record.history], 2000000);
+      record.history = historyVersions([data, ...record.history], 2000000);
       delete record.drafts[syncClientId];
     });
     memoryDraft = null; planBase = null; planDirty = false;
@@ -820,7 +825,7 @@
     pendingWrites--;
     if (result) {
       serverData = result.data; serverExists = true; queuedData = Object.assign({}, serverData); queuedExists = true;
-      cloudHistory = result.history; latestBackup = parseBackup({ backup: result.backup });
+      cloudHistory = result.history; latestBackup = readBackup(result.backup);
       writeBlocked = false; blockReason = ''; retryAttempt = 0; resumeRequested = false; planDirty = false; planBase = null;
       acknowledgeDraft(dataFields);
       rememberData(serverData); applyData(serverData, true); syncStatus('已恢复所选备份');
@@ -849,7 +854,7 @@
 
   function exportBackup() {
     if (!user) return;
-    const current = { tasks: JSON.stringify(tasks), mindsets: JSON.stringify(mindsets), plan: planText ? planText.value : '' };
+    const current = currentData();
     const record = readRecovery();
     if (memoryDraft) record.drafts[syncClientId] = memoryDraft;
     const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), current, history: record.history, drafts: record.drafts, cloudHistory }, null, 2)], { type: 'application/json' });
@@ -889,13 +894,13 @@
     const tempDone = tasks.filter(t => t.done && t.type === 'temporary');
     const total = tasks.length;
     const done = dailyDone.length + tempDone.length;
+    const pending = daily.length + temp.length;
 
     dailyCount.textContent = daily.length;
     tempCount.textContent = temp.length;
     dailyCompletedCount.textContent = dailyDone.length || '';
     tempCompletedCount.textContent = tempDone.length || '';
     totalInfo.textContent = user ? user.email : '';
-    document.getElementById('clearBtn').disabled = !canEditData() || done === 0;
     document.getElementById('dailyCompletedSection').hidden = dailyDone.length === 0;
     document.getElementById('tempCompletedSection').hidden = tempDone.length === 0;
 
@@ -903,7 +908,8 @@
     progressFill.style.width = pct + '%';
     progressText.textContent = done + ' / ' + total + ' 已完成';
     document.querySelector('.progress-bar').setAttribute('aria-valuenow', pct);
-    updateOverview();
+    document.getElementById('overviewTitle').textContent = !total
+      ? '写下要做的第一件事。' : pending ? '还有 ' + pending + ' 项待办，一件件来。' : '今天的任务都完成了，休息一下吧。';
 
     dailyList.innerHTML = daily.length === 0
       ? '<li class="empty-state">' + (dailyDone.length ? '每日必做已全部完成。' : '从一个小习惯开始。') + '<button class="empty-action" data-add-type="daily"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-plus"/></svg>添加每日任务</button></li>'
@@ -1119,6 +1125,12 @@
   let dragSourceId = null;
   let mindsetDragSourceId = null;
 
+  function moveBefore(items, fromIndex, toIndex) {
+    const [item] = items.splice(fromIndex, 1);
+    const insertIndex = fromIndex < toIndex ? toIndex - 1 : toIndex;
+    items.splice(insertIndex, 0, item);
+  }
+
   document.addEventListener('dragstart', function(e) {
     if (!canEditData()) { e.preventDefault(); return; }
     if (e.target.closest('.inline-edit-input')) {
@@ -1186,9 +1198,7 @@
       const fromIdx = mindsets.findIndex(m => m.id === mindsetDragSourceId);
       const toIdx = mindsets.findIndex(m => m.id === targetLi.dataset.mid);
       if (fromIdx === -1 || toIdx === -1) return;
-      const [moved] = mindsets.splice(fromIdx, 1);
-      const newTo = mindsets.findIndex(m => m.id === targetLi.dataset.mid);
-      mindsets.splice(newTo < 0 ? toIdx : newTo, 0, moved);
+      moveBefore(mindsets, fromIdx, toIdx);
       mindsetDragSourceId = null;
       saveMindsets();
       renderMindsets();
@@ -1202,9 +1212,7 @@
       const toIdx = tasks.findIndex(t => t.id === targetLi.dataset.id);
       if (fromIdx === -1 || toIdx === -1) return;
       if (tasks[fromIdx].type !== tasks[toIdx].type) return;
-      const [moved] = tasks.splice(fromIdx, 1);
-      const newTo = tasks.findIndex(t => t.id === targetLi.dataset.id);
-      tasks.splice(newTo < 0 ? toIdx : newTo, 0, moved);
+      moveBefore(tasks, fromIdx, toIdx);
       dragSourceId = null;
       saveTasks();
       render();
@@ -1221,7 +1229,7 @@
     if (editingId) finishInlineEdit(editingId, true);
 
     editingId = id;
-    const li = document.querySelector('li[data-id="' + id + '"]');
+    const li = document.querySelector('li[data-id="' + CSS.escape(id) + '"]');
     if (!li) { editingId = null; return; }
 
     const textSpan = li.querySelector('.task-text');
@@ -1258,7 +1266,7 @@
     editingId = null;
 
     if (save) {
-      const input = document.querySelector('li[data-id="' + id + '"] .inline-edit-input');
+      const input = document.querySelector('li[data-id="' + CSS.escape(id) + '"] .inline-edit-input');
       if (input) {
         const newText = input.value.trim();
         const task = tasks.find(t => t.id === id);
@@ -1352,9 +1360,9 @@
     if (newTask) { openAddModal(newTask.dataset.newTask); return; }
 
     const mup = e.target.closest('[data-mup]');
-    if (mup) { moveMindsetUp(mup.dataset.mup); return; }
+    if (mup) { moveMindset(mup.dataset.mup, -1); return; }
     const mdown = e.target.closest('[data-mdown]');
-    if (mdown) { moveMindsetDown(mdown.dataset.mdown); return; }
+    if (mdown) { moveMindset(mdown.dataset.mdown, 1); return; }
     const mdel = e.target.closest('[data-mdel]');
     if (mdel) { deleteMindset(mdel.dataset.mdel); return; }
     const mtext = e.target.closest('.mindset-item .mindset-text');
@@ -1452,7 +1460,7 @@
       clearTimeout(planTimer); planDirty = false; planBase = null; isPlanComposing = false;
       render(); renderMindsets();
       const cached = localSnapshot();
-      if (cached) applyData(readData(cached), true);
+      if (cached) applyData(cached, true);
       setupPlanListeners();
       setupTaskListeners();
       subscribeFirestore();
@@ -1553,11 +1561,10 @@
     function handlePlanInput(shouldSave) {
       autoResize(planText);
       updatePlanWordCount();
-      updateOverview();
       if (!shouldSave) return;
       if (!planDirty) planBase = queuedData ? queuedData.plan : serverData?.plan;
       planDirty = true;
-      rememberDraft({ tasks: JSON.stringify(tasks), plan: planText.value, mindsets: JSON.stringify(mindsets) }, ['plan']);
+      rememberDraft(currentData(), ['plan']);
       updateBackupControl();
       planHint.textContent = '已保留本地草稿，等待保存';
       planHint.className = 'plan-save-hint';
@@ -1767,7 +1774,7 @@
     if (editingMindsetId) finishMindsetEdit(editingMindsetId, true);
 
     editingMindsetId = id;
-    const li = document.querySelector('li[data-mid="' + id + '"]');
+    const li = document.querySelector('li[data-mid="' + CSS.escape(id) + '"]');
     if (!li) { editingMindsetId = null; return; }
 
     const textSpan = li.querySelector('.mindset-text');
@@ -1790,7 +1797,7 @@
     editingMindsetId = null;
 
     if (save) {
-      const input = document.querySelector('li[data-mid="' + id + '"] .inline-edit-input');
+      const input = document.querySelector('li[data-mid="' + CSS.escape(id) + '"] .inline-edit-input');
       if (input) {
         const newText = input.value.trim();
         const m = mindsets.find(x => x.id === id);
@@ -1808,20 +1815,12 @@
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) addMindset();
   });
 
-  function moveMindsetUp(id) {
+  function moveMindset(id, offset) {
     if (!canEditData()) return;
-    const idx = mindsets.findIndex(m => m.id === id);
-    if (idx <= 0) return;
-    [mindsets[idx - 1], mindsets[idx]] = [mindsets[idx], mindsets[idx - 1]];
-    saveMindsets();
-    renderMindsets();
-  }
-
-  function moveMindsetDown(id) {
-    if (!canEditData()) return;
-    const idx = mindsets.findIndex(m => m.id === id);
-    if (idx === -1 || idx >= mindsets.length - 1) return;
-    [mindsets[idx], mindsets[idx + 1]] = [mindsets[idx + 1], mindsets[idx]];
+    const index = mindsets.findIndex(m => m.id === id);
+    const targetIndex = index + offset;
+    if (index < 0 || targetIndex < 0 || targetIndex >= mindsets.length) return;
+    [mindsets[index], mindsets[targetIndex]] = [mindsets[targetIndex], mindsets[index]];
     saveMindsets();
     renderMindsets();
   }

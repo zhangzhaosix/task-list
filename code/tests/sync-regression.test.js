@@ -236,6 +236,21 @@ async function main() {
     h.shared.data.backup={...sample(),backedUpAt:{toMillis:'invalid'}};h.emit();
     assert.equal(h.state().ready,true);assert.equal(h.state().tasks.length,1);assert(h.ctx.recoveryChoices().length>0);
   });
+  await test('恢复跳过空白与损坏版本，保留仅有长期规划的备份', async () => {
+    const h = harness();
+    const empty = { tasks: ' [ ] ', plan: '  ', mindsets: '[]' };
+    const planOnly = { ...empty, plan: '仅有长期规划', backedUpAt: 123 };
+    h.local.setItem('tasklist_recovery_owner', JSON.stringify({
+      history: [empty, { ...planOnly, tasks: '{}' }, planOnly, { ...planOnly, backedUpAt: 456 }]
+    }));
+    h.emit(null);
+    const choices = h.ctx.recoveryChoices();
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].data.backedUpAt, 123);
+    assert.equal(h.state().plan, planOnly.plan);
+    assert.equal(h.ctx.canEditData(), false);
+    assert.equal(h.shared.writes.length, 0);
+  });
   await test('暂时性订阅错误自动重试，权限拒绝不无限重试', async () => {
     const h = harness(); h.emit(); h.error('unavailable'); await h.advance(1000); h.emit();
     assert.equal(h.state().ready, true); h.error('permission-denied'); await h.advance(60000);

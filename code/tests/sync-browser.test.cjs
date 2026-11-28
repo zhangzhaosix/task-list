@@ -111,6 +111,26 @@ fs.mkdirSync('temp', { recursive: true });
     await page.locator('#planText').dispatchEvent('compositionend');await saved();
     check('中文输入确认后自动安全保存',await page.evaluate(()=>JSON.parse(sessionStorage.getItem('qa-data')).plan)==='重连时保留的中文规划');
 
+    const task = { id: 'task"\\1', text: '导入的任务', type: 'daily', done: false };
+    const mindset = { id: 'mindset"\\1', text: '导入的思维模式' };
+    const backup = { tasks: JSON.stringify([task]), plan: '', mindsets: JSON.stringify([mindset]) };
+    await page.locator('#backupFileInput').setInputFiles({
+      name: 'special-ids.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ current: backup }))
+    });
+    await page.locator('#confirmOkBtn').click();
+    await page.locator('#syncStatus').filter({ hasText: '已恢复所选备份' }).waitFor();
+    await page.getByText(task.text, { exact: true }).click();
+    const taskInput = page.locator('#dailyList .inline-edit-input');
+    await taskInput.fill('原位修改后的任务'); await taskInput.press('Enter'); await saved();
+    await page.locator('#mindsetPanelBtn').click();
+    await page.getByText(mindset.text, { exact: true }).click();
+    const mindsetInput = page.locator('#mindsetList .inline-edit-input');
+    await mindsetInput.fill('原位修改后的思维模式'); await mindsetInput.press('Enter'); await saved();
+    const edited = await page.evaluate(() => JSON.parse(sessionStorage.getItem('qa-data')));
+    check('含引号与反斜杠 ID 的导入记录可原位编辑并保留原 ID',
+      edited.tasks === JSON.stringify([{ ...task, text: '原位修改后的任务' }]) &&
+      edited.mindsets === JSON.stringify([{ ...mindset, text: '原位修改后的思维模式' }]));
+
     await page.evaluate(() => window.__syncTest.failReads());
     check('订阅读取失败后保留任务', await page.locator('.task-item').count() > 0 && await page.locator('#taskInput').isDisabled());
     check('整个测试无页面或 Console 错误', errors.length === 0);
