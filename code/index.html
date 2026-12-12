@@ -57,6 +57,10 @@
   .primary-btn:hover,#addBtn:hover,#mindsetAddBtn:hover,.modal-btn-primary:hover { background:#42413e; }
   .composer-options { display:flex; align-items:center; justify-content:space-between; gap:8px; border-top:1px solid var(--soft); padding-top:10px; margin-top:10px; }
   .type-selector { display:flex; gap:4px; }
+  .type-selector,.support-navigation { position:relative; isolation:isolate; }
+  .selection-marker { position:absolute; z-index:0; pointer-events:none; }
+  .type-selector button,.support-navigation button { position:relative; z-index:1; }
+  .type-selector button.selection-moving,.support-navigation button.selection-moving[aria-expanded="true"] { background:transparent; border-bottom-color:transparent; }
   .type-btn { font-size:13px; padding:4px 10px; min-height:32px; color:var(--muted); }
   .type-btn.active { color:var(--ink); background:var(--soft); border-bottom:2px solid var(--ink); font-weight:650; }
   #detailsBtn { font-size:13px; color:var(--muted); }
@@ -66,7 +70,11 @@
   .section-badge { color:var(--muted); font-size:13px; font-weight:400; }
   .section-note { color:var(--muted); font-size:12px; }
   .task-list { display:grid; gap:8px; }
-  .task-item { position:relative; display:flex; align-items:flex-start; gap:4px; padding:13px 8px 13px 4px; min-height:74px; border:1px solid var(--border); border-radius:6px; background:var(--surface); transition:border-color .16s; }
+  .task-card { position:relative; display:flex; align-items:flex-start; gap:4px; padding:13px 8px 13px 4px; min-height:74px; border:1px solid var(--border); border-radius:6px; background:var(--surface); transition:border-color .16s; }
+  .task-flight-layer { position:fixed; inset:0; z-index:5; overflow:clip; pointer-events:none; clip-path:inset(env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)); }
+  .task-flight-layer .task-card { position:absolute; transform-origin:top left; pointer-events:none; }
+  .task-flight-focus { outline:2px solid var(--accent); outline-offset:1px; }
+  .task-flight-destination { opacity:var(--task-flight-cover, 0); }
   .task-item:last-child { border-bottom:1px solid var(--border); }
   .task-item:hover,.task-item:focus-within { border-color:#b8b4ae; }
   .drag-handle { display:flex; align-items:center; flex:none; width:14px; height:30px; color:var(--muted); cursor:grab; opacity:.5; user-select:none; }
@@ -113,7 +121,7 @@
   .footer-actions button { font-size:12px; color:var(--muted); }
   .footer-actions .data-btn { min-height:44px; }
   .inline-edit-input { padding:3px 6px; font-size:15px; }
-  .dragging { opacity:.4; }
+  .dragging { opacity:0; }
   .drag-over { background:var(--soft); outline:2px solid var(--accent); outline-offset:-2px; }
   .login-overlay,.modal-overlay,.confirm-overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(28,27,25,.35); z-index:30; }
   .login-overlay { z-index:20; background:var(--bg); }
@@ -129,6 +137,11 @@
   .login-error,.form-error { color:var(--danger); font-size:13px; margin-top:10px; }
   .login-loading { color:var(--muted); font-size:13px; }
   .modal-header-simple { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; gap:12px; }
+  .modal-overlay,.confirm-overlay { padding:max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+  .dialog-motion-active { overflow:clip; }
+  .modal-header-simple { touch-action:none; }
+  .dialog-motion-copy { pointer-events:none; }
+  .section-motion-copy { position:fixed; z-index:4; pointer-events:none; overflow:hidden; }
   .modal-title { font-size:18px; font-weight:650; }
   .modal-close-btn { font-size:18px; }
   .modal-field { margin-bottom:16px; }
@@ -154,7 +167,7 @@
   .task-group h2 { font-size:14px; }
   .task-group .section-badge { font-size:12px; }
   .task-group .section-note { display:none; }
-  .task-item.completed { background:#fafbf9; }
+  .task-card.completed { background:#fafbf9; }
   .check-wrap input:checked { background:var(--accent); border-color:var(--accent); }
   .check-wrap input:checked::after { content:""; position:absolute; width:5px; height:9px; left:5px; top:1px; border:solid white; border-width:0 1.8px 1.8px 0; transform:rotate(45deg); }
   .check-wrap input:hover { border-color:var(--ink); }
@@ -174,11 +187,13 @@
   .modal-category label { color:var(--muted); font-size:13px; white-space:nowrap; }
   .modal-category select { width:auto; font-size:13px; padding:6px 30px 6px 10px; }
   #toastMessage { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  @media(hover:hover) and (pointer:fine) { .task-item .actions,.task-item > .drag-handle { opacity:.75; transition:opacity .16s; } .task-item:hover .actions,.task-item:focus-within .actions,.task-item:hover > .drag-handle,.task-item:focus-within > .drag-handle { opacity:1; } }
+  @media(hover:hover) and (pointer:fine) { .task-card .actions,.task-card > .drag-handle { opacity:.75; transition:opacity .16s; } .task-item:hover .actions,.task-item:focus-within .actions,.task-item:hover > .drag-handle,.task-item:focus-within > .drag-handle { opacity:1; } }
   @media(max-width:650px) { .entry-hint { display:none; } .column-add { width:44px; min-height:44px; } }
   @media(max-width:900px) { .container { padding:0 24px 24px; } .task-workspace { gap:0 14px; } .actions { flex-direction:column; } }
-  @media(max-width:650px) { .container { padding:0 16px 24px; } .app-header { align-items:flex-start; flex-direction:column; gap:6px; padding:16px 0; } h1 { font-size:24px; } .workspace { padding-top:20px; } .task-workspace { grid-template-columns:1fr; gap:0; } .task-group { margin-bottom:18px; } .today-heading { gap:12px; } .progress-wrap { width:105px; } .workspace-toolbar { align-items:flex-start; gap:8px; flex-wrap:wrap; } .support-navigation { flex-wrap:wrap; } .support-navigation button { min-height:44px; } .task-item { padding:10px 6px; align-items:center; } .task-item > .drag-handle { display:none; } .actions { flex-direction:column; } .actions button,.mindset-actions button { min-width:44px; min-height:44px; } .check-wrap { width:36px; height:44px; } .task-section-link,.task-section-note { margin-left:46px; } .type-btn,#detailsBtn,#addBtn,#mindsetAddBtn { min-height:44px; } .task-text { font-size:15px; } .support-panel { padding:14px; } .mindset-item { flex-wrap:wrap; } .mindset-actions { margin-left:auto; } .add-section { padding:10px; } .modal-box { padding:20px; } .modal-field-tip { width:100%; margin:0; } .footer-bar { align-items:flex-start; flex-direction:column; gap:8px; } }
+  @media(max-width:650px) { .container { padding:0 16px 24px; } .app-header { align-items:flex-start; flex-direction:column; gap:6px; padding:16px 0; } h1 { font-size:24px; } .workspace { padding-top:20px; } .task-workspace { grid-template-columns:1fr; gap:0; } .task-group { margin-bottom:18px; } .today-heading { gap:12px; } .progress-wrap { width:105px; } .workspace-toolbar { align-items:flex-start; gap:8px; flex-wrap:wrap; } .support-navigation { flex-wrap:wrap; } .support-navigation button { min-height:44px; } .task-card { padding:10px 6px; align-items:center; } .task-card > .drag-handle { display:none; } .actions { flex-direction:column; } .actions button,.mindset-actions button { min-width:44px; min-height:44px; } .check-wrap { width:36px; height:44px; } .task-section-link,.task-section-note { margin-left:46px; } .type-btn,#detailsBtn,#addBtn,#mindsetAddBtn { min-height:44px; } .task-text { font-size:15px; } .support-panel { padding:14px; } .mindset-item { flex-wrap:wrap; } .mindset-actions { margin-left:auto; } .add-section { padding:10px; } .modal-box { padding:20px; } .modal-field-tip { width:100%; margin:0; } .footer-bar { align-items:flex-start; flex-direction:column; gap:8px; } }
   @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; scroll-behavior:auto !important; } }
+  @media(max-width:650px) { .motion-from-desktop,.motion-from-desktop .support-section { transform:none !important; } .section-motion-copy.motion-from-desktop { visibility:hidden; } }
+  @media(min-width:651px) { .motion-from-phone,.motion-from-phone .support-section { transform:none !important; } .section-motion-copy.motion-from-phone { visibility:hidden; } }
 </style>
 </head>
 <body>
@@ -794,12 +809,12 @@
     });
   }
 
-  async function restoreLatestBackup() {
+  async function restoreLatestBackup(event) {
     if (!user || !firestoreReady || pendingWrites) return;
     const uid = user.uid, sessionId = syncSession, choices = recoveryChoices();
     if (!choices.length) return;
     const options = choices.map((choice, i) => '<option value="' + i + '">' + escapeHtml(choice.label + ' · ' + new Date(choice.data.backedUpAt).toLocaleString('zh-CN') + ' · ' + JSON.parse(choice.data.tasks).length + ' 项任务 / ' + JSON.parse(choice.data.mindsets).length + ' 条思维模式') + '</option>').join('');
-    const confirmed = await showConfirmDialog('<label for="recoveryVersion">选择要恢复的版本</label><select id="recoveryVersion">' + options + '</select><p>将恢复该版本的任务、长期规划和思维模式。当前云端版本会先保留到历史备份。</p>', '恢复所选版本');
+    const confirmed = await showConfirmDialog('<label for="recoveryVersion">选择要恢复的版本</label><select id="recoveryVersion">' + options + '</select><p>将恢复该版本的任务、长期规划和思维模式。当前云端版本会先保留到历史备份。</p>', '恢复所选版本', event?.currentTarget, event?.detail === 0);
     if (!confirmed || !user || user.uid !== uid || syncSession !== sessionId || !firestoreReady) return;
     const choice = choices[Number(document.getElementById('recoveryVersion').value)];
     if (!choice) return;
@@ -848,7 +863,7 @@
       data = readData(parsed.current || parsed);
     } catch { syncStatus('备份文件格式不正确或过大，未改动现有数据'); return; }
     if (!user || user.uid !== uid || syncSession !== sessionId) return;
-    const confirmed = await showConfirmDialog('将导入文件中的 ' + JSON.parse(data.tasks).length + ' 项任务、' + JSON.parse(data.mindsets).length + ' 条思维模式及长期规划。<br>当前云端内容会先保留到历史备份。', '确认导入备份');
+    const confirmed = await showConfirmDialog('将导入文件中的 ' + JSON.parse(data.tasks).length + ' 项任务、' + JSON.parse(data.mindsets).length + ' 条思维模式及长期规划。<br>当前云端内容会先保留到历史备份。', '确认导入备份', document.getElementById('importBackupBtn'));
     if (confirmed) await restoreData(data, uid, sessionId);
   }
 
@@ -876,6 +891,7 @@
   function saveTasks() { return saveToFirestore(['tasks']); }
 
   function render() {
+    stopTaskFlights();
     const dailyList = document.getElementById('dailyList');
     const tempList = document.getElementById('tempList');
     const dailyCompletedList = document.getElementById('dailyCompletedList');
@@ -929,10 +945,302 @@
     updateSyncControls();
   }
 
+  const taskFlights = new Map();
+  const taskReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const taskPhoneLayout = matchMedia('(max-width: 650px)');
+  const expandEase = 'cubic-bezier(.32, .72, 0, 1)';
+  const selectionMotions = new WeakMap();
+  const layoutMotions = new Map();
+  let taskFlightLayer;
+
+  function animateSelection(container, previous, next, keyboard, change) {
+    const running = selectionMotions.get(container);
+    const from = dialogRect(running?.marker || previous);
+    running?.animation.cancel();
+    running?.marker.remove();
+    running?.next.classList.remove('selection-moving');
+    selectionMotions.delete(container);
+    change();
+    if (!next?.animate || !from || previous === next) return;
+    const to = next.getBoundingClientRect();
+    const track = container.getBoundingClientRect();
+    const style = getComputedStyle(next);
+    const marker = document.createElement('span');
+    marker.className = 'selection-marker';
+    marker.setAttribute('aria-hidden', 'true');
+    Object.assign(marker.style, {
+      left: to.left - track.left + 'px', top: to.top - track.top + 'px',
+      width: to.width + 'px', height: to.height + 'px', borderRadius: style.borderRadius,
+      background: style.backgroundColor, borderBottom: style.borderBottom
+    });
+    next.classList.add('selection-moving');
+    container.append(marker);
+    const dx = to.left + to.width / 2 - from.left - from.width / 2;
+    const width = Math.max(from.width, to.width) + Math.min(Math.abs(dx) * .46, 58);
+    const midpoint = { left: from.left + from.width / 2 + dx * .59 - width / 2,
+      top: (from.top + to.top) / 2 + to.height * .075, width, height: to.height * .85 };
+    const reduced = taskReducedMotion.matches;
+    const animation = marker.animate(reduced
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [{ transformOrigin: 'top left', transform: dialogTransform(from, to) },
+         { transformOrigin: 'top left', transform: dialogTransform(midpoint, to), offset: .46 },
+         { transformOrigin: 'top left', transform: 'none' }],
+      { duration: reduced ? 150 : taskPhoneLayout.matches ? 420 : keyboard ? 224 : 280, easing: 'ease-in-out', fill: 'both' });
+    const motion = { marker, animation, next };
+    selectionMotions.set(container, motion);
+    animation.onfinish = () => {
+      if (selectionMotions.get(container) !== motion) return;
+      selectionMotions.delete(container);
+      next.classList.remove('selection-moving');
+      marker.remove();
+    };
+  }
+
+  function stopSelectionMotions() {
+    document.querySelectorAll('.type-selector,.support-navigation').forEach(container => {
+      const motion = selectionMotions.get(container);
+      if (!motion) return;
+      motion.animation.cancel();
+      motion.marker.remove();
+      motion.next.classList.remove('selection-moving');
+      selectionMotions.delete(container);
+    });
+  }
+
+  window.addEventListener('resize', stopSelectionMotions);
+  taskReducedMotion.addEventListener('change', stopSelectionMotions);
+
+  function moveLayoutElements(elements, change, duration) {
+    const source = [...elements].map(element => [element, element.getBoundingClientRect()]);
+    source.forEach(([element]) => layoutMotions.get(element)?.cancel());
+    change();
+    if (taskReducedMotion.matches) return;
+    const moves = source.map(([element, from]) => [element, from, element.getBoundingClientRect()]);
+    moves.forEach(([element, from, to]) => {
+      if (!element.animate || !from.width || !to.width || (from.left === to.left && from.top === to.top)) return;
+      const animation = element.animate([{ transform: 'translate(' + (from.left - to.left) + 'px, ' + (from.top - to.top) + 'px)' },
+        { transform: 'none' }], { duration, easing: 'ease-in-out' });
+      layoutMotions.set(element, animation);
+      const clear = () => { if (layoutMotions.get(element) === animation) layoutMotions.delete(element); };
+      animation.onfinish = animation.oncancel = clear;
+    });
+  }
+
+  function stopLayoutMotions() {
+    layoutMotions.forEach(animation => animation.cancel());
+    layoutMotions.clear();
+  }
+
+  window.addEventListener('resize', stopLayoutMotions);
+  taskReducedMotion.addEventListener('change', stopLayoutMotions);
+
+  function stopTaskFlights() {
+    taskFlights.forEach(({ effects, destination }) => {
+      effects.forEach(effect => effect.cancel());
+      destination?.classList.remove('task-flight-destination');
+    });
+    taskFlights.clear();
+    taskFlightLayer?.remove();
+    taskFlightLayer = null;
+  }
+
+  window.addEventListener('resize', stopTaskFlights);
+  window.addEventListener('scroll', stopTaskFlights, { passive: true });
+  taskReducedMotion.addEventListener('change', stopTaskFlights);
+
+  function taskAnchorRect(button, cardRect) {
+    const width = Math.min(button.width, cardRect.width * .24);
+    const height = cardRect.height * (width / cardRect.width);
+    return {
+      width, height,
+      left: button.left + (button.width - width) / 2,
+      top: button.top + (button.height - height) / 2
+    };
+  }
+
+  function taskAppearance(card) {
+    const box = getComputedStyle(card);
+    const title = getComputedStyle(card.querySelector('.task-text'));
+    const grip = card.querySelector('.drag-handle');
+    return {
+      box: { backgroundColor: box.backgroundColor, borderColor: box.borderColor },
+      title: { color: title.color, textDecorationLine: title.textDecorationLine },
+      grip: grip.childElementCount ? Number(getComputedStyle(grip).opacity) : 0
+    };
+  }
+
+  function changeTaskCompletion(task, keyboard, restoreFocus) {
+    const group = document.getElementById(task.type === 'daily' ? 'dailyList' : 'tempList').closest('.task-group');
+    animateTaskLayout(group, task.id, keyboard, () => {
+      task.done = !task.done;
+      saveTasks();
+      render();
+      restoreFocus?.();
+    });
+  }
+
+  function animateTaskLayout(group, changedId, keyboard, update, { enter, exit, fold, drag, velocity } = {}) {
+    if (typeof Element.prototype.animate !== 'function') { update(); return; }
+    const workspace = group.closest('.task-workspace');
+    const reduced = taskReducedMotion.matches;
+    const phone = taskPhoneLayout.matches;
+    const toggle = group.querySelector('.completed-toggle');
+    const beforeButton = toggle.getBoundingClientRect();
+    const previous = new Map();
+    workspace.querySelectorAll('.task-item').forEach(row => {
+      const id = row.dataset.id;
+      const running = taskFlights.get(id);
+      if (!running && ((!fold && changedId === null) || (!phone && !group.contains(row)))) return;
+      if (reduced && id !== changedId && !running && !fold?.contains(row)) return;
+      const card = (id === changedId && drag) || running?.card || row;
+      const rect = card.getBoundingClientRect();
+      if (rect.width || id === changedId || fold?.contains(row)) {
+        previous.set(id, {
+          card, rect, running, opacity: running ? Number(getComputedStyle(card).opacity) : 1,
+          appearance: !reduced && rect.width && rect.bottom > 0 && rect.top < innerHeight ? taskAppearance(card) : null
+        });
+      }
+    });
+    const returning = taskFlights.get(changedId);
+    if (enter && returning && !previous.has(changedId)) {
+      const { card } = returning;
+      previous.set(changedId, { card, rect: card.getBoundingClientRect(), running: returning,
+        opacity: Number(getComputedStyle(card).opacity), appearance: reduced ? null : taskAppearance(card) });
+    }
+    stopTaskFlights();
+    update();
+    if (!previous.size && !enter) return;
+
+    const duration = reduced ? 150 : drag ? Math.max(145, 220 - Math.abs(velocity || 0) * 25) : fold ? (phone ? 375 : keyboard ? 200 : 250) :
+      enter || exit ? (phone ? 300 : keyboard ? 160 : 200) : phone ? 330 : keyboard ? 175 : 220;
+    // Read the final layout before adding any fixed-position cards.
+    const moves = [];
+    let revealed = 0;
+    workspace.querySelectorAll('.task-item').forEach(destination => {
+      const id = destination.dataset.id;
+      const final = destination.getBoundingClientRect();
+      const old = previous.get(id) || (enter && id === changedId && final.width
+        ? { card: destination.cloneNode(true), rect: taskAnchorRect(enter, final), opacity: .25 }
+        : null);
+      if (!old) return;
+      const base = final.width ? final : old.running?.base || old.rect;
+      if (!base.width || (!final.width && id !== changedId && !old.running && !fold?.contains(destination))) return;
+      const from = old.rect.width ? old.rect : taskAnchorRect(beforeButton, base);
+      const to = final.width ? final : taskAnchorRect(
+        destination.closest('.task-group').querySelector('.completed-toggle').getBoundingClientRect(), base
+      );
+      if (id !== changedId && from.left === to.left && from.top === to.top && from.height === to.height && old.opacity === 1) return;
+      if (Math.max(from.bottom ?? from.top + from.height, to.bottom ?? to.top + to.height) <= 0 ||
+          Math.min(from.top, to.top) >= innerHeight) return;
+      const focused = destination.querySelector(':focus');
+      const visual = old.card === destination ? { ...old, card: old.card.cloneNode(true) } : old;
+      const stagger = fold?.contains(destination) && !old.rect.width && !reduced ? Math.min(4, revealed++) * 25 : undefined;
+      moves.push({ id, old: visual, destination, final, base, from, to, focused, stagger, appearance: reduced ? null : taskAppearance(destination) });
+    });
+    if (exit) {
+      const old = previous.get(changedId);
+      if (old?.rect.width && old.rect.bottom > 0 && old.rect.top < innerHeight) {
+        const from = old.rect;
+        moves.push({ id: changedId, old, final: { width: 0 }, base: old.running?.base || from,
+          from, to: { left: from.left, top: from.top - Math.min(28, from.height / 3), width: from.width, height: from.height }, exit: true });
+      }
+    }
+    // Paint the changed card above the other cards moving to make room.
+    moves.sort((a, b) => Number(a.id === changedId) - Number(b.id === changedId));
+    moves.forEach(move => animateTaskCard(move, duration, reduced));
+  }
+
+  function animateTaskCard({ id, old, destination, final, base, from, to, focused, appearance, exit, stagger }, duration, reduced) {
+    if (!taskFlightLayer) {
+      taskFlightLayer = document.createElement('ul');
+      taskFlightLayer.className = 'task-flight-layer';
+      taskFlightLayer.inert = true;
+      taskFlightLayer.setAttribute('aria-hidden', 'true');
+      document.body.append(taskFlightLayer);
+    }
+    // Keep the original card visible while the final row owns interactions and accessibility.
+    const card = old.card;
+    if (destination) card.className = destination.className;
+    card.classList.remove('task-item');
+    card.removeAttribute('data-id');
+    card.draggable = false;
+    const checkbox = card.querySelector('input');
+    if (destination) checkbox.checked = destination.querySelector('input').checked;
+    checkbox.classList.toggle('task-flight-focus', focused?.matches('input:focus') === true);
+    const handle = card.querySelector('.drag-handle');
+    const nextHandle = destination?.querySelector('.drag-handle').innerHTML ?? handle.innerHTML;
+    if (nextHandle && !handle.childElementCount) handle.innerHTML = nextHandle;
+    if (reduced && !nextHandle) handle.replaceChildren();
+    Object.assign(card.style, { left: base.left + 'px', top: base.top + 'px', width: base.width + 'px', height: base.height + 'px' });
+    taskFlightLayer.append(card);
+
+    const transform = rect => 'translate(' + (rect.left - base.left) + 'px, ' + (rect.top - base.top) +
+      'px) scale(' + rect.width / base.width + ', ' + rect.height / base.height + ')';
+    const frames = reduced
+      ? [{ opacity: old.running || !final.width ? old.opacity : 0 }, { opacity: final.width ? 1 : 0 }]
+      : [{ transform: transform(from), opacity: old.rect.width ? old.opacity : 0 },
+          { transform: final.width ? 'none' : transform(to), opacity: final.width ? 1 : 0 }];
+    if (old.appearance && appearance) {
+      Object.assign(frames[0], old.appearance.box);
+      Object.assign(frames[1], appearance.box);
+    }
+    if (!reduced && exit) {
+      frames.splice(1, 0, { offset: .35, opacity: 0 });
+    } else if (!reduced && stagger === undefined && (!old.rect.width || !final.width)) {
+      const fadingIn = !old.rect.width;
+      frames.splice(1, 0, {
+        offset: fadingIn ? .50 : .70,
+        opacity: fadingIn ? 0 : old.opacity
+      });
+    }
+    if (final.width) {
+      frames[0].visibility = 'visible';
+      frames[frames.length - 1].visibility = 'hidden';
+    }
+    const timing = {
+      duration, fill: 'both', easing: old.rect.width && final.width ? 'ease-in-out' : expandEase
+    };
+    const animation = card.animate(frames, timing);
+    const effects = [animation];
+    if (stagger !== undefined) {
+      effects.push(card.animate([{ opacity: 0 }, { opacity: 0, offset: .50 + stagger / duration }, { opacity: 1 }],
+        { ...timing, easing: 'linear' }));
+    }
+    if (final.width) {
+      // Swap the two renderings on the same frame, including when the animation is paused or stepped.
+      destination.classList.add('task-flight-destination');
+      effects.push(destination.animate(
+        [{ '--task-flight-cover': '0' }, { '--task-flight-cover': '1' }],
+        { duration, fill: 'both', easing: 'steps(1, end)' }
+      ));
+    }
+    if (old.appearance && appearance) {
+      const before = old.appearance;
+      if (before.title.color !== appearance.title.color || before.title.textDecorationLine !== appearance.title.textDecorationLine) {
+        effects.push(card.querySelector('.task-text').animate([before.title, appearance.title], timing));
+      }
+      if (before.grip !== appearance.grip) {
+        const hiding = !appearance.grip;
+        const hold = { opacity: hiding ? 0 : before.grip, offset: hiding ? .30 : .50 };
+        effects.push(handle.animate([{ opacity: before.grip }, hold, { opacity: appearance.grip }], timing));
+      }
+    }
+    const flight = { card, effects, destination, base };
+    taskFlights.set(id, flight);
+    animation.onfinish = () => {
+      if (taskFlights.get(id) !== flight) return;
+      card.remove();
+      effects.forEach(effect => effect.cancel());
+      destination?.classList.remove('task-flight-destination');
+      taskFlights.delete(id);
+      if (!taskFlights.size) stopTaskFlights();
+    };
+  }
+
   function renderItem(task) {
     const id = escapeAttr(task.id);
     const linkUrl = isUrl(task.url || '') ? task.url : (isUrl(task.text) ? task.text : '');
-    return '<li class="task-item' + (task.done ? ' completed' : '') + '" data-id="' + id + '"' + (task.done ? '' : ' draggable="true"') + '>'
+    return '<li class="task-item task-card' + (task.done ? ' completed' : '') + '" data-id="' + id + '"' + (task.done ? '' : ' draggable="true"') + '>'
       + '<span class="drag-handle" aria-hidden="true">' + (task.done ? '' : icon('grip')) + '</span>'
       + '<div class="task-sections"><div class="task-section-title">'
       + '<label class="check-wrap"><input type="checkbox" ' + (task.done ? 'checked ' : '') + 'data-toggle="' + id + '" aria-label="' + escapeAttr((task.done ? '恢复待办：' : '完成：') + task.text) + '"></label>'
@@ -947,14 +1255,22 @@
 
   function escapeAttr(value) { return escapeHtml(String(value)).replace(/"/g, '&quot;'); }
 
-  function quickAddTask() {
+  function addTaskToBoard(task, source, keyboard) {
+    const group = document.getElementById(task.type === 'daily' ? 'dailyList' : 'tempList').closest('.task-group');
+    animateTaskLayout(group, task.id, keyboard, () => {
+      tasks.push(task);
+      saveTasks();
+      render();
+    }, { enter: source });
+  }
+
+  function quickAddTask(event) {
     if (!canEditData()) return;
     const input = document.getElementById('taskInput');
     const text = input.value.trim();
     if (!text) { input.focus(); return; }
-    tasks.push({ id: Date.now() + '_' + Math.random().toString(36).slice(2, 6), text, type: currentType, done: false, url: '', note: '', createdAt: Date.now() });
-    saveTasks();
-    render();
+    addTaskToBoard({ id: Date.now() + '_' + Math.random().toString(36).slice(2, 6), text, type: currentType, done: false, url: '', note: '', createdAt: Date.now() },
+      input.getBoundingClientRect(), event?.detail === 0 || event?.type === 'keydown');
     input.value = '';
     input.focus();
   }
@@ -963,12 +1279,131 @@
   let modalEditId = null;
   let modalReturnFocus = null;
   let modalUsesDraft = false;
+  const dialogMotions = new WeakMap();
 
-  function openAddModal(type) {
+  function stopDialogMotion(overlay) {
+    const motion = dialogMotions.get(overlay);
+    motion?.animations.forEach(animation => animation.cancel());
+    motion?.surface.classList.remove('dialog-motion-active');
+    motion?.copy?.remove();
+    dialogMotions.delete(overlay);
+  }
+
+  function stopDialogMotions() {
+    document.querySelectorAll('#addTaskModal,#confirmOverlay').forEach(overlay => {
+      stopDialogMotion(overlay);
+      overlay.firstElementChild.style.removeProperty('transform');
+      overlay.firstElementChild.style.removeProperty('transform-origin');
+    });
+  }
+
+  window.addEventListener('resize', stopDialogMotions);
+  taskReducedMotion.addEventListener('change', stopDialogMotions);
+
+  function dialogRect(element) {
+    const rect = element?.getBoundingClientRect?.();
+    return rect?.width && rect.height ? rect : null;
+  }
+
+  function passiveCopy(element) {
+    const copy = element.cloneNode(true);
+    copy.removeAttribute('id');
+    copy.querySelectorAll('[id]').forEach(child => child.removeAttribute('id'));
+    copy.setAttribute('aria-hidden', 'true');
+    copy.inert = true;
+    return copy;
+  }
+
+  function dialogTransform(from, to) {
+    return 'translate(' + (from.left - to.left) + 'px, ' + (from.top - to.top) + 'px) scale(' +
+      from.width / to.width + ', ' + from.height / to.height + ')';
+  }
+
+  function dialogParts(panel) {
+    return [...panel.children].flatMap(child =>
+      child.matches('.confirm-actions') || child.querySelector('.modal-textarea') ? [...child.children] : [child]);
+  }
+
+  function transitionDialog(overlay, opening, { anchor, keyboard, full = false, sharedTitle } = {}) {
+    const prior = dialogMotions.get(overlay);
+    const visible = prior?.copy || (overlay.style.display === 'flex' ? overlay : null);
+    const current = dialogRect(visible?.firstElementChild);
+    const backdrop = visible ? getComputedStyle(visible).backgroundColor : 'transparent';
+    const previousStyle = current ? getComputedStyle(visible.firstElementChild) : null;
+    const surfaceOpacity = Number(previousStyle?.opacity ?? (opening ? 0 : 1));
+    const currentRadius = previousStyle?.borderRadius;
+    const previousParts = current ? dialogParts(visible.firstElementChild).map(part => {
+      const style = getComputedStyle(part);
+      return { opacity: Number(style.opacity), transform: style.transform };
+    }) : [];
+    const reduced = taskReducedMotion.matches;
+    const mobile = taskPhoneLayout.matches;
+    const duration = reduced ? 150 : full ? (mobile ? 450 : keyboard ? 240 : 300) : mobile ? 390 : keyboard ? 208 : 260;
+    stopDialogMotion(overlay);
+    overlay.firstElementChild.style.removeProperty('transform');
+    overlay.firstElementChild.style.removeProperty('transform-origin');
+
+    overlay.style.display = opening ? 'flex' : 'none';
+    if (!overlay.animate || (!opening && !current)) return;
+    let surface = overlay;
+    let copy;
+    if (!opening) {
+      copy = passiveCopy(overlay);
+      copy.classList.add('dialog-motion-copy');
+      copy.style.display = 'flex';
+      overlay.after(copy);
+      surface = copy;
+    }
+    const panel = surface.firstElementChild;
+    const target = dialogRect(panel);
+    if (!target) { copy?.remove(); return; }
+    surface.classList.add('dialog-motion-active');
+    const end = anchor || taskAnchorRect(target, target);
+    const from = opening ? current || end : current;
+    const to = opening ? target : end;
+    const title = sharedTitle && panel.querySelector('.modal-textarea');
+    const titleBox = dialogRect(title);
+    const timing = { duration, easing: expandEase, fill: 'both' };
+    const panelAnimation = panel.animate(reduced
+      ? [{ opacity: surfaceOpacity }, { opacity: opening ? 1 : 0 }]
+      : [{ transformOrigin: 'top left', transform: dialogTransform(from, target), borderRadius: currentRadius || '6px' },
+         { transformOrigin: 'top left', transform: dialogTransform(to, target), borderRadius: opening ? '12px' : '6px' }], timing);
+    const animations = [panelAnimation, surface.animate(
+      [{ backgroundColor: backdrop }, { backgroundColor: opening ? getComputedStyle(overlay).backgroundColor : 'transparent' }], timing
+    )];
+    if (!reduced) {
+      dialogParts(panel).forEach((part, index) => {
+        const previousPart = previousParts[index];
+        if (part === title && titleBox) {
+          const scaleX = end.width / target.width;
+          const scaleY = end.height / target.height;
+          const x = (sharedTitle.left - end.left) / scaleX - (titleBox.left - target.left);
+          const y = (sharedTitle.top - end.top) / scaleY - (titleBox.top - target.top);
+          const source = 'translate(' + x + 'px,' + y + 'px) scale(' + 1 / scaleX + ',' + 1 / scaleY + ')';
+          const frames = opening ? [previousPart?.transform || source, 'none'] : [previousPart?.transform || 'none', source];
+          animations.push(part.animate(frames.map(transform => ({ transform, transformOrigin: 'top left' })), timing));
+        } else {
+          const opacity = previousPart?.opacity ?? (opening ? 0 : 1);
+          const offset = Math.min(.84, .50 + (surface.classList.contains('confirm-overlay') ? index * 25 / duration : 0));
+          animations.push(part.animate(opening ? [{ opacity }, { opacity, offset }, { opacity: 1 }] :
+            [{ opacity }, { opacity: 0, offset: .3 }, { opacity: 0 }],
+          surface.classList.contains('confirm-overlay') ? { ...timing, easing: 'linear' } : timing));
+        }
+      });
+    }
+    const motion = { animations, copy, surface };
+    dialogMotions.set(overlay, motion);
+    panelAnimation.onfinish = () => {
+      if (dialogMotions.get(overlay) !== motion) return;
+      stopDialogMotion(overlay);
+    };
+  }
+
+  function openAddModal(type, trigger, keyboard) {
     if (!canEditData()) return;
     modalUsesDraft = typeof type !== 'string';
     document.getElementById('modalType').value = modalUsesDraft ? currentType : type;
-    modalReturnFocus = document.activeElement;
+    modalReturnFocus = trigger || (modalUsesDraft ? type?.currentTarget : null) || document.activeElement;
     document.getElementById('modalError').textContent = '';
     modalEditId = null;
     var existingText = modalUsesDraft ? document.getElementById('taskInput').value.trim() : '';
@@ -978,15 +1413,18 @@
     document.getElementById('modalInput3').value = '';
     document.getElementById('modalInput1').classList.remove('error');
     document.getElementById('modalSubmit').textContent = '添加任务';
-    document.getElementById('addTaskModal').style.display = 'flex';
-    setTimeout(function() { document.getElementById('modalInput1').focus(); }, 120);
+    transitionDialog(document.getElementById('addTaskModal'), true, {
+      anchor: dialogRect(modalReturnFocus), keyboard: keyboard ?? type?.detail === 0,
+      sharedTitle: existingText ? dialogRect(document.getElementById('taskInput')) : null
+    });
+    document.getElementById('modalInput1').focus({ preventScroll: true });
   }
 
-  function openEditModal(id) {
+  function openEditModal(id, trigger, keyboard) {
     if (!canEditData()) return;
     var task = tasks.find(function(t) { return t.id === id; });
     if (!task) return;
-    modalReturnFocus = document.activeElement;
+    modalReturnFocus = trigger || document.activeElement;
     document.getElementById('modalError').textContent = '';
     document.getElementById('modalType').value = task.type;
     modalEditId = id;
@@ -996,16 +1434,80 @@
     document.getElementById('modalInput3').value = task.note || '';
     document.getElementById('modalInput1').classList.remove('error');
     document.getElementById('modalSubmit').textContent = '保存修改';
-    document.getElementById('addTaskModal').style.display = 'flex';
-    setTimeout(function() { document.getElementById('modalInput1').focus(); }, 120);
+    const card = trigger?.closest('.task-item');
+    transitionDialog(document.getElementById('addTaskModal'), true, {
+      anchor: dialogRect(card), sharedTitle: dialogRect(card?.querySelector('.task-text')), keyboard, full: true
+    });
+    document.getElementById('modalInput1').focus({ preventScroll: true });
   }
 
-  function closeAddModal() {
-    document.getElementById('addTaskModal').style.display = 'none';
-    if (modalReturnFocus && modalReturnFocus.isConnected) modalReturnFocus.focus();
+  function closeAddModal(event, target) {
+    const overlay = document.getElementById('addTaskModal');
+    const trigger = target || modalReturnFocus;
+    const card = modalEditId ? trigger?.closest('.task-item') : null;
+    const sharedTitle = card?.querySelector('.task-text') || (modalUsesDraft && document.getElementById('taskInput').value ? document.getElementById('taskInput') : null);
+    transitionDialog(overlay, false, { anchor: dialogRect(card || trigger), sharedTitle: dialogRect(sharedTitle),
+      keyboard: event?.detail === 0 || event?.type === 'keydown', full: Boolean(modalEditId) });
+    if (modalReturnFocus?.isConnected) modalReturnFocus.focus({ preventScroll: true });
   }
 
-  function submitModal() {
+  function setupDialogSwipe(overlay, handle, close) {
+    const panel = overlay.firstElementChild;
+    let gesture;
+    handle.addEventListener('pointerdown', event => {
+      if (!taskPhoneLayout.matches || event.pointerType !== 'touch' || event.target.closest('button,input,textarea,select,a')) return;
+      const box = dialogRect(panel);
+      if (!box) return;
+      gesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, box,
+        side: event.clientX - box.left < 28 ? 1 : box.right - event.clientX < 28 ? -1 : 0, distance: 0 };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', event => {
+      if (gesture?.pointer !== event.pointerId) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      if (!gesture.rest) {
+        if (Math.max(Math.abs(dx), dy) < 8) return;
+        const horizontal = gesture.side && dx * gesture.side > Math.max(8, dy * 1.2);
+        if (!horizontal && dy < 8) return;
+        gesture.horizontal = Boolean(horizontal);
+        stopDialogMotion(overlay);
+        gesture.rest = dialogRect(panel);
+        if (!gesture.rest) { gesture = null; return; }
+      }
+      const distance = Math.max(0, gesture.horizontal ? dx * gesture.side : dy);
+      const now = event.timeStamp;
+      gesture.velocity = gesture.time ? (distance - gesture.distance) / Math.max(1, now - gesture.time) : 0;
+      gesture.time = now;
+      gesture.distance = distance;
+      if (taskReducedMotion.matches) return;
+      const { box, rest } = gesture;
+      const scale = 1 - .18 * Math.min(1, distance / 180);
+      const moved = { left: box.left + (gesture.horizontal ? distance * gesture.side : 0),
+        top: box.top + (gesture.horizontal ? 0 : distance), width: box.width * scale, height: box.height * scale };
+      panel.style.transformOrigin = 'top left';
+      panel.style.transform = dialogTransform(moved, rest);
+    });
+    function end(event) {
+      if (gesture?.pointer !== event.pointerId) return;
+      const { distance, rest, horizontal, velocity, time } = gesture;
+      gesture = null;
+      if (!rest) return;
+      const threshold = (horizontal ? rest.width : rest.height) * .25;
+      if (event.type === 'pointerup' && (distance > threshold || (distance > 24 && velocity > .6 && event.timeStamp - time < 85))) close(event);
+      else transitionDialog(overlay, true, { full: Boolean(modalEditId) && overlay.id === 'addTaskModal' });
+    }
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+    window.addEventListener('resize', () => {
+      const pointer = gesture?.pointer;
+      gesture = null;
+      if (pointer !== undefined && handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+    });
+  }
+
+  function submitModal(event) {
     if (!canEditData()) return;
     var title = document.getElementById('modalInput1').value.trim();
     if (!title) {
@@ -1025,8 +1527,7 @@
       return;
     }
 
-    // 先关模态框，再更新 DOM（避免遮罩与重绘重叠）
-    closeAddModal();
+    const source = modalEditId ? null : document.getElementById('modalInput1').getBoundingClientRect();
 
     if (modalEditId) {
       // 编辑模式
@@ -1039,9 +1540,12 @@
         saveTasks();
         render();
         const editButton = document.querySelector('[data-edit="' + CSS.escape(modalEditId) + '"]');
-        (editButton?.getClientRects().length ? editButton : document.getElementById('detailsBtn')).focus({ preventScroll: true });
-      }
+        const focusTarget = editButton?.getClientRects().length ? editButton : document.getElementById('detailsBtn');
+        closeAddModal(event, focusTarget);
+        focusTarget.focus({ preventScroll: true });
+      } else closeAddModal(event);
     } else {
+      closeAddModal(event);
       // 新建模式
       var task = {
         id: Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -1052,9 +1556,7 @@
         note: note || '',
         createdAt: Date.now()
       };
-      tasks.push(task);
-      saveTasks();
-      render();
+      addTaskToBoard(task, source, event?.detail === 0 || event?.type === 'keydown');
 
       if (modalUsesDraft) {
         document.getElementById('taskInput').value = '';
@@ -1063,27 +1565,25 @@
     }
   }
 
-  function toggleTask(id) {
+  function toggleTask(id, keyboard) {
     if (!canEditData()) return;
     const task = tasks.find(t => t.id === id);
     if (!task) return;
     const list = document.querySelector('li[data-id="' + CSS.escape(id) + '"]').closest('ul');
     const index = Array.from(list.children).findIndex(el => el.dataset.id === id);
     const listId = list.id;
-    task.done = !task.done;
-    saveTasks();
-    render();
-    const nextList = document.getElementById(listId);
-    const next = nextList.children[Math.min(index, nextList.children.length - 1)];
-    const focusTarget = next?.querySelector('input,button') || document.getElementById('taskInput');
-    focusTarget.focus({ preventScroll: true });
+    changeTaskCompletion(task, keyboard, () => {
+      const nextList = document.getElementById(listId);
+      const next = nextList.children[Math.min(index, nextList.children.length - 1)];
+      const focusTarget = next?.querySelector('input,button') || document.getElementById('taskInput');
+      focusTarget.focus({ preventScroll: true });
+    });
     if (task.done) {
       const sessionId = syncSession;
-      offerUndo('已完成：' + task.text, () => {
+      offerUndo('已完成：' + task.text, keyboardUndo => {
         const current = tasks.find(t => t.id === id);
         if (sessionId !== syncSession || !current || !current.done) return;
-        current.done = false;
-        saveTasks(); render();
+        changeTaskCompletion(current, keyboardUndo);
       });
     }
   }
@@ -1097,33 +1597,41 @@
     document.getElementById('toast').hidden = false;
     toastTimer = setTimeout(() => { document.getElementById('toast').hidden = true; undoAction = null; }, 8000);
   }
-  document.getElementById('undoBtn').addEventListener('click', () => {
+  document.getElementById('undoBtn').addEventListener('click', event => {
     if (!canEditData()) return;
-    if (undoAction) undoAction();
+    if (undoAction) undoAction(event.detail === 0);
     undoAction = null;
     clearTimeout(toastTimer);
     document.getElementById('toast').hidden = true;
     document.getElementById('taskInput').focus({ preventScroll: true });
   });
 
-  function deleteTask(id) {
+  function deleteTask(id, keyboard) {
     if (!canEditData()) return;
     const index = tasks.findIndex(t => t.id === id);
     if (index < 0) return;
-    const [removed] = tasks.splice(index, 1);
+    const removed = tasks[index];
+    const group = document.getElementById(removed.type === 'daily' ? 'dailyList' : 'tempList').closest('.task-group');
     const sessionId = syncSession;
-    saveTasks();
-    render();
-    document.getElementById('taskInput').focus({ preventScroll: true });
-    offerUndo('任务已删除', () => {
+    animateTaskLayout(group, id, keyboard, () => {
+      tasks.splice(index, 1);
+      saveTasks();
+      render();
+      document.getElementById('taskInput').focus({ preventScroll: true });
+    }, { exit: true });
+    offerUndo('任务已删除', keyboardUndo => {
       if (sessionId !== syncSession || tasks.some(t => t.id === id)) return;
-      tasks.splice(Math.min(index, tasks.length), 0, removed);
-      saveTasks(); render();
+      const enter = document.getElementById('undoBtn').getBoundingClientRect();
+      animateTaskLayout(group, id, keyboardUndo, () => {
+        tasks.splice(Math.min(index, tasks.length), 0, removed);
+        saveTasks();
+        render();
+      }, { enter });
     });
   }
 
-  let dragSourceId = null;
-  let mindsetDragSourceId = null;
+  let reorderGesture;
+  let reorderReturn;
 
   function moveBefore(items, fromIndex, toIndex) {
     const [item] = items.splice(fromIndex, 1);
@@ -1131,92 +1639,135 @@
     items.splice(insertIndex, 0, item);
   }
 
-  document.addEventListener('dragstart', function(e) {
-    if (!canEditData()) { e.preventDefault(); return; }
-    if (e.target.closest('.inline-edit-input')) {
-      e.preventDefault();
-      return;
-    }
+  function stopReorderGesture(gesture) {
+    gesture.offsets.forEach(animation => animation.cancel());
+    gesture.target?.classList.remove('drag-over');
+    gesture.row.classList.remove('dragging');
+    gesture.visual?.remove();
+    if (reorderGesture === gesture) reorderGesture = null;
+  }
 
-    const mindsetLi = e.target.closest('.mindset-item');
-    if (mindsetLi) {
-      mindsetDragSourceId = mindsetLi.dataset.mid;
-      mindsetLi.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', mindsetLi.dataset.mid);
-      return;
-    }
-    const taskLi = e.target.closest('.task-item:not(.completed)');
-    if (!taskLi) { e.preventDefault(); return; }
-    dragSourceId = taskLi.dataset.id;
-    taskLi.classList.add('dragging');
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', taskLi.dataset.id);
+  window.addEventListener('resize', () => {
+    if (reorderGesture) stopReorderGesture(reorderGesture);
+    reorderReturn?.();
   });
 
-  document.addEventListener('dragend', function(e) {
-    const li = e.target.closest('.task-item, .mindset-item');
-    if (li) li.classList.remove('dragging');
-    document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-    dragSourceId = null;
-    mindsetDragSourceId = null;
+  function dragTarget(gesture, event) {
+    const x = event.clientX;
+    const y = event.clientY + scrollY - gesture.scroll;
+    return gesture.slots.find(({ rect }) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)?.row;
+  }
+
+  document.addEventListener('dragstart', event => {
+    const row = event.target.closest('.mindset-item,.task-item:not(.completed)');
+    if (!row || !canEditData() || event.target.closest('.inline-edit-input')) { event.preventDefault(); return; }
+    reorderReturn?.();
+    stopTaskFlights();
+    stopLayoutMotions();
+    const mindset = row.matches('.mindset-item');
+    const key = mindset ? 'mid' : 'id';
+    const box = row.getBoundingClientRect();
+    const slots = [...row.parentElement.querySelectorAll(mindset ? '.mindset-item' : '.task-item')].map(item => ({ row: item, rect: item.getBoundingClientRect() }));
+    const gesture = { row, mindset, key, box, slots, scroll: scrollY, offsets: new Map() };
+    reorderGesture = gesture;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', row.dataset[key]);
+    if (taskReducedMotion.matches || !row.animate) return;
+
+    const dragImage = document.createElement('canvas');
+    dragImage.width = dragImage.height = 1;
+    Object.assign(dragImage.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none' });
+    dragImage.setAttribute('aria-hidden', 'true');
+    document.body.append(dragImage);
+    event.dataTransfer.setDragImage(dragImage, 0, 0);
+    requestAnimationFrame(() => dragImage.remove());
+    const visual = passiveCopy(row);
+    visual.classList.add('section-motion-copy', 'drag-reorder-copy');
+    visual.classList.remove('task-item');
+    visual.removeAttribute('data-id');
+    visual.removeAttribute('data-mid');
+    visual.draggable = false;
+    Object.assign(visual.style, { left: box.left + 'px', top: box.top + 'px', width: box.width + 'px',
+      height: box.height + 'px', transformOrigin: (event.clientX - box.left) + 'px ' + (event.clientY - box.top) + 'px',
+      transform: 'scale(.82)' });
+    document.body.append(visual);
+    row.classList.add('dragging');
+    Object.assign(gesture, { visual, x: event.clientX, y: event.clientY, lastY: event.clientY, lastTime: event.timeStamp });
   });
 
-  document.addEventListener('dragover', function(e) {
-    if (mindsetDragSourceId) {
-      const li = e.target.closest('.mindset-item');
-      if (!li || li.dataset.mid === mindsetDragSourceId) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      document.querySelectorAll('.mindset-item.drag-over').forEach(el => el.classList.remove('drag-over'));
-      li.classList.add('drag-over');
-      return;
+  document.addEventListener('dragover', event => {
+    const gesture = reorderGesture;
+    if (!gesture?.row.isConnected) return;
+    if (gesture.visual) {
+      gesture.visual.style.transform = 'translate(' + (event.clientX - gesture.x) + 'px,' + (event.clientY - gesture.y) + 'px) scale(.82)';
+      gesture.velocity = (event.clientY - gesture.lastY) / Math.max(1, event.timeStamp - gesture.lastTime);
+      gesture.lastY = event.clientY;
+      gesture.lastTime = event.timeStamp;
     }
-    if (dragSourceId) {
-      const li = e.target.closest('.task-item:not(.completed)');
-      if (!li || li.dataset.id === dragSourceId) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      document.querySelectorAll('.task-item.drag-over').forEach(el => el.classList.remove('drag-over'));
-      li.classList.add('drag-over');
+    const target = dragTarget(gesture, event);
+    if (target && target !== gesture.row) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
     }
+    if (target === gesture.target) return;
+    gesture.target?.classList.remove('drag-over');
+    gesture.target = target;
+    if (target && target !== gesture.row) target.classList.add('drag-over');
+    if (!gesture.visual) return;
+    const from = gesture.slots.findIndex(slot => slot.row === gesture.row);
+    const to = gesture.slots.findIndex(slot => slot.row === target);
+    const gap = parseFloat(getComputedStyle(gesture.row.parentElement).rowGap) || 0;
+    const shift = gesture.box.height + gap;
+    gesture.slots.forEach(({ row }, index) => {
+      if (row === gesture.row) return;
+      const offset = to < 0 ? 0 : index > from && index < to ? -shift : index >= to && index < from ? shift : 0;
+      const existing = gesture.offsets.get(row);
+      const current = existing ? getComputedStyle(row).transform : 'none';
+      if (!existing && !offset) return;
+      existing?.cancel();
+      gesture.offsets.set(row, row.animate([{ transform: current }, { transform: 'translateY(' + offset + 'px)' }],
+        { duration: 150, easing: 'ease-in-out', fill: 'both' }));
+    });
   });
 
-  document.addEventListener('dragleave', function(e) {
-    const li = e.target.closest('.task-item, .mindset-item');
-    if (li) li.classList.remove('drag-over');
+  document.addEventListener('dragend', () => {
+    const gesture = reorderGesture;
+    if (!gesture) return;
+    const { row, visual } = gesture;
+    if (!visual || !row.isConnected) { stopReorderGesture(gesture); return; }
+    const from = visual.getBoundingClientRect();
+    const to = row.getBoundingClientRect();
+    const timing = { duration: Math.max(130, 205 - Math.abs(gesture.velocity || 0) * 30), easing: expandEase, fill: 'both' };
+    const settle = visual.animate([from, to].map(rect => ({ transformOrigin: 'top left', transform: dialogTransform(rect, gesture.box) })), timing);
+    gesture.offsets.forEach((animation, item) => {
+      const transform = getComputedStyle(item).transform;
+      animation.cancel();
+      gesture.offsets.set(item, item.animate([{ transform }, { transform: 'none' }], timing));
+    });
+    reorderGesture = null;
+    reorderReturn = () => { reorderReturn = null; settle.cancel(); stopReorderGesture(gesture); };
+    settle.onfinish = reorderReturn;
   });
 
-  document.addEventListener('drop', function(e) {
-    if (!canEditData()) { e.preventDefault(); return; }
-    e.preventDefault();
-    document.querySelectorAll('.drag-over, .dragging').forEach(el => el.classList.remove('drag-over', 'dragging'));
-
-    if (mindsetDragSourceId) {
-      const targetLi = e.target.closest('.mindset-item');
-      if (!targetLi || targetLi.dataset.mid === mindsetDragSourceId) return;
-      const fromIdx = mindsets.findIndex(m => m.id === mindsetDragSourceId);
-      const toIdx = mindsets.findIndex(m => m.id === targetLi.dataset.mid);
-      if (fromIdx === -1 || toIdx === -1) return;
-      moveBefore(mindsets, fromIdx, toIdx);
-      mindsetDragSourceId = null;
-      saveMindsets();
-      renderMindsets();
-      return;
-    }
-
-    if (dragSourceId) {
-      const targetLi = e.target.closest('.task-item:not(.completed)');
-      if (!targetLi || targetLi.dataset.id === dragSourceId) return;
-      const fromIdx = tasks.findIndex(t => t.id === dragSourceId);
-      const toIdx = tasks.findIndex(t => t.id === targetLi.dataset.id);
-      if (fromIdx === -1 || toIdx === -1) return;
-      if (tasks[fromIdx].type !== tasks[toIdx].type) return;
-      moveBefore(tasks, fromIdx, toIdx);
-      dragSourceId = null;
-      saveTasks();
-      render();
-    }
+  document.addEventListener('drop', event => {
+    event.preventDefault();
+    const gesture = reorderGesture;
+    if (!gesture || !canEditData()) return;
+    const target = dragTarget(gesture, event);
+    if (!target || target === gesture.row) return;
+    const { row, mindset, key, visual } = gesture;
+    const items = mindset ? mindsets : tasks;
+    const from = items.findIndex(item => item.id === row.dataset[key]);
+    const to = items.findIndex(item => item.id === target.dataset[key]);
+    if (from < 0 || to < 0 || (!mindset && items[from].type !== items[to].type)) return;
+    const update = () => {
+      stopReorderGesture(gesture);
+      moveBefore(items, from, to);
+      if (mindset) { saveMindsets(); renderMindsets(); }
+      else { saveTasks(); render(); }
+    };
+    if (mindset) animateMindsetOrder(update, row.dataset[key], visual);
+    else animateTaskLayout(row.closest('.task-group'), row.dataset[key], false, update, { drag: visual, velocity: gesture.velocity });
   });
 
   let editingId = null;
@@ -1279,7 +1830,7 @@
     render();
   }
 
-  function clearCompleted() {
+  function clearCompleted(event) {
     const completed = tasks.filter(t => t.done);
     if (completed.length === 0) return;
 
@@ -1288,12 +1839,14 @@
       ? '每日必做将重置为未完成，<br>临时事件将被删除。确定继续吗？'
       : '确定清空所有已完成的任务吗？';
 
-    showConfirmDialog(msg, '确定清空').then(function(confirmed) {
+    showConfirmDialog(msg, '确定清空', event?.currentTarget, event?.detail === 0).then(function(confirmed) {
       if (confirmed) resetCompletedTasks();
     });
   }
 
-  function showConfirmDialog(message, okText) {
+  let cancelConfirmation;
+  function showConfirmDialog(message, okText, trigger = document.activeElement, keyboard = false) {
+    cancelConfirmation?.();
     var overlay = document.getElementById('confirmOverlay');
     var msgEl = document.getElementById('confirmMessage');
     overlay.querySelector('[role="dialog"]').setAttribute('aria-label', okText || '确认操作');
@@ -1302,26 +1855,28 @@
 
     msgEl.innerHTML = message;
     okBtn.textContent = okText || '确定清空';
-    const returnFocus = document.activeElement;
-    overlay.style.display = 'flex';
-    cancelBtn.focus();
+    const anchor = dialogRect(trigger);
+    transitionDialog(overlay, true, { anchor, keyboard });
+    cancelBtn.focus({ preventScroll: true });
 
     return new Promise(function(resolve) {
-      function cleanup() {
-        overlay.style.display = 'none';
+      function cleanup(event) {
+        cancelConfirmation = null;
+        transitionDialog(overlay, false, { anchor: dialogRect(trigger) || anchor, keyboard: event?.detail === 0 || event?.type === 'keydown' });
         cancelBtn.removeEventListener('click', onCancel);
         okBtn.removeEventListener('click', onOk);
         overlay.removeEventListener('click', onOverlay);
         overlay.removeEventListener('keydown', onKey);
-        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true });
       }
-      function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } }
-      function onCancel() { cleanup(); resolve(false); }
-      function onOk() { cleanup(); resolve(true); }
+      function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); onCancel(e); } }
+      function onCancel(event) { cleanup(event); resolve(false); }
+      function onOk(event) { cleanup(event); resolve(true); }
       function onOverlay(e) {
-        if (e.target === overlay) { cleanup(); resolve(false); }
+        if (e.target === overlay) onCancel(e);
       }
 
+      cancelConfirmation = onCancel;
       overlay.addEventListener('keydown', onKey);
       cancelBtn.addEventListener('click', onCancel);
       okBtn.addEventListener('click', onOk);
@@ -1357,23 +1912,23 @@
 
 
     const newTask = e.target.closest('[data-new-task]');
-    if (newTask) { openAddModal(newTask.dataset.newTask); return; }
+    if (newTask) { openAddModal(newTask.dataset.newTask, newTask, e.detail === 0); return; }
 
     const mup = e.target.closest('[data-mup]');
-    if (mup) { moveMindset(mup.dataset.mup, -1); return; }
+    if (mup) { moveMindset(mup.dataset.mup, -1, e.detail === 0); return; }
     const mdown = e.target.closest('[data-mdown]');
-    if (mdown) { moveMindset(mdown.dataset.mdown, 1); return; }
+    if (mdown) { moveMindset(mdown.dataset.mdown, 1, e.detail === 0); return; }
     const mdel = e.target.closest('[data-mdel]');
     if (mdel) { deleteMindset(mdel.dataset.mdel); return; }
     const mtext = e.target.closest('.mindset-item .mindset-text');
     if (mtext) { startMindsetEdit(mtext.closest('.mindset-item').dataset.mid); return; }
 
     const toggle = e.target.closest('[data-toggle]');
-    if (toggle) { toggleTask(toggle.dataset.toggle); return; }
+    if (toggle) { toggleTask(toggle.dataset.toggle, e.detail === 0); return; }
     const del = e.target.closest('[data-delete]');
-    if (del) { deleteTask(del.dataset.delete); return; }
+    if (del) { deleteTask(del.dataset.delete, e.detail === 0); return; }
     const edit = e.target.closest('[data-edit]');
-    if (edit) { openEditModal(edit.dataset.edit); return; }
+    if (edit) { openEditModal(edit.dataset.edit, edit, e.detail === 0); return; }
     const textSpan = e.target.closest('.task-item:not(.completed) .task-text');
     if (textSpan && !e.target.closest('a')) {
       startInlineEdit(textSpan.closest('.task-item').dataset.id);
@@ -1393,7 +1948,7 @@
 
   document.addEventListener('keydown', function(e) {
     if (e.key !== 'Tab') return;
-    const dialog = Array.from(document.querySelectorAll('[role="dialog"]')).reverse().find(el => el.getClientRects().length);
+    const dialog = Array.from(document.querySelectorAll('[role="dialog"]')).reverse().find(el => !el.closest('[inert]') && el.getClientRects().length);
     if (!dialog) return;
     const controls = Array.from(dialog.querySelectorAll('button,input,textarea,select')).filter(el => !el.disabled && el.getClientRects().length);
     const first = controls[0], last = controls[controls.length - 1];
@@ -1602,7 +2157,7 @@
     document.getElementById('taskInput').addEventListener('keydown', function(e) {
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
-        quickAddTask();
+        quickAddTask(e);
       }
     });
 
@@ -1610,6 +2165,7 @@
     document.getElementById('modalSubmit').addEventListener('click', submitModal);
     document.getElementById('modalCancel').addEventListener('click', closeAddModal);
     document.getElementById('modalCloseBtn').addEventListener('click', closeAddModal);
+    setupDialogSwipe(document.getElementById('addTaskModal'), document.querySelector('.modal-header-simple'), closeAddModal);
 
     // 标题文本域：Enter 提交，Ctrl+Enter 换行
     document.getElementById('modalInput1').addEventListener('keydown', function(e) {
@@ -1624,7 +2180,7 @@
         } else {
           // Enter → 提交
           e.preventDefault();
-          submitModal();
+          submitModal(e);
         }
       }
     });
@@ -1637,21 +2193,21 @@
       inp.addEventListener('keydown', function(e) {
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
           e.preventDefault();
-          submitModal();
+          submitModal(e);
         }
       });
     });
 
     // 点击遮罩关闭
     document.getElementById('addTaskModal').addEventListener('click', function(e) {
-      if (e.target === this) closeAddModal();
+      if (e.target === this) closeAddModal(e);
     });
 
     // Escape 关闭
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape') {
         var modal = document.getElementById('addTaskModal');
-        if (modal.style.display === 'flex') closeAddModal();
+        if (modal.style.display === 'flex') closeAddModal(e);
       }
     });
 
@@ -1662,40 +2218,120 @@
     document.getElementById('backupFileInput').addEventListener('change', importBackup);
 
     document.querySelectorAll('.type-btn').forEach(btn => {
-      btn.addEventListener('click', function() {
-        document.querySelectorAll('.type-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
-        this.classList.add('active');
-        this.setAttribute('aria-pressed', 'true');
-        currentType = this.dataset.type;
-        document.getElementById('taskInput').placeholder = currentType === 'daily' ? '添加一件每日必做的事…' : '记下一件临时事项…';
+      btn.addEventListener('click', function(event) {
+        const selector = this.parentElement;
+        if (this.classList.contains('active')) return;
+        animateSelection(selector, selector.querySelector('.active'), this, event.detail === 0, () => {
+          selector.querySelectorAll('.type-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
+          this.classList.add('active');
+          this.setAttribute('aria-pressed', 'true');
+          currentType = this.dataset.type;
+          document.getElementById('taskInput').placeholder = currentType === 'daily' ? '添加一件每日必做的事…' : '记下一件临时事项…';
+        });
       });
     });
 
     // 已完成折叠开关
     document.querySelectorAll('.completed-toggle').forEach(function(el) {
-      el.addEventListener('click', function() {
+      el.addEventListener('click', function(event) {
         var list = this.parentElement.querySelector('.completed-list');
         var arrow = this.querySelector('.toggle-arrow');
-        if (list) {
-          list.classList.toggle('collapsed');
-          this.setAttribute('aria-expanded', String(!list.classList.contains('collapsed')));
-          if (arrow) arrow.classList.toggle('collapsed');
+        if (!list) return;
+        const from = arrow && getComputedStyle(arrow).transform;
+        arrow?.getAnimations?.().forEach(animation => animation.cancel());
+        const keyboard = event.detail === 0;
+        animateTaskLayout(this.closest('.task-group'), null, keyboard, () => {
+          const opening = !list.classList.toggle('collapsed');
+          this.setAttribute('aria-expanded', String(opening));
+          arrow?.classList.toggle('collapsed', !opening);
+          if (!opening && list.contains(document.activeElement)) this.focus({ preventScroll: true });
+        }, { fold: list });
+        if (arrow?.animate && !taskReducedMotion.matches) {
+          arrow.animate([{ transform: from }, { transform: getComputedStyle(arrow).transform }],
+            { duration: taskPhoneLayout.matches ? 375 : keyboard ? 200 : 250, easing: expandEase });
         }
       });
     });
   }
 
-  // Auxiliary content is hidden until explicitly opened; field values remain mounted.
+  // Auxiliary content stays mounted, so switching panels preserves field values.
+  const supportPanel = document.getElementById('supportPanel');
+  const supportNavigation = document.querySelector('.support-navigation');
+  let supportMotion;
+  function stopSupportMotion() {
+    supportMotion?.animations.forEach(animation => animation.cancel());
+    supportMotion?.copy?.remove();
+    supportMotion?.outgoing?.remove();
+    supportMotion?.surface.classList.remove(supportMotion.breakpoint);
+    supportMotion = null;
+  }
+
+  window.addEventListener('resize', stopSupportMotion);
+  window.addEventListener('scroll', () => { if (supportMotion?.copy || supportMotion?.outgoing) stopSupportMotion(); }, { passive: true });
+  taskReducedMotion.addEventListener('change', stopSupportMotion);
+
   ['mindsetPanel', 'planPanel'].forEach(id => {
-    document.getElementById(id + 'Btn').addEventListener('click', function() {
-      const opening = document.getElementById(id).hidden;
-      ['mindsetPanel', 'planPanel'].forEach(panelId => {
-        const active = opening && panelId === id;
-        document.getElementById(panelId).hidden = !active;
-        document.getElementById(panelId + 'Btn').setAttribute('aria-expanded', String(active));
-      });
-      document.getElementById('supportPanel').hidden = !opening;
-      if (opening && id === 'planPanel') autoResize(planText);
+    document.getElementById(id + 'Btn').addEventListener('click', function(event) {
+      const section = document.getElementById(id);
+      const opening = section.hidden;
+      const previous = supportNavigation.querySelector('[aria-expanded="true"]');
+      const start = dialogRect(supportMotion?.copy || supportPanel);
+      const previousSection = previous && document.getElementById(previous.getAttribute('aria-controls'));
+      const previousBox = dialogRect(previousSection);
+      const button = this.getBoundingClientRect();
+      const reduced = taskReducedMotion.matches;
+      const duration = reduced ? 150 : taskPhoneLayout.matches ? 420 : event.detail === 0 ? 224 : 280;
+      const copy = !opening && start && supportPanel.animate ? passiveCopy(supportPanel) : null;
+      const outgoing = opening && previousBox && supportPanel.animate ? passiveCopy(previousSection) : null;
+      stopSupportMotion();
+      moveLayoutElements(document.querySelectorAll('.add-section,.task-group,#clearBtn,.footer-bar'), () => {
+        animateSelection(supportNavigation, previous, opening ? this : null, event.detail === 0, () => {
+          ['mindsetPanel', 'planPanel'].forEach(panelId => {
+            const active = opening && panelId === id;
+            document.getElementById(panelId).hidden = !active;
+            document.getElementById(panelId + 'Btn').setAttribute('aria-expanded', String(active));
+          });
+          supportPanel.hidden = !opening;
+          if (opening && id === 'planPanel') autoResize(planText);
+        });
+      }, duration);
+      if (!opening) this.focus({ preventScroll: true });
+      else {
+        const heading = section.querySelector('h2');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+      if (!supportPanel.animate) return;
+      if (copy) {
+        copy.classList.add('section-motion-copy');
+        Object.assign(copy.style, { left: start.left + 'px', top: start.top + 'px', width: start.width + 'px', height: start.height + 'px' });
+        supportPanel.after(copy);
+      }
+      const surface = copy || supportPanel;
+      const target = dialogRect(surface);
+      if (!target) return;
+      const breakpoint = taskPhoneLayout.matches ? 'motion-from-phone' : 'motion-from-desktop';
+      surface.classList.add(breakpoint);
+      const anchor = taskAnchorRect(button, target);
+      const timing = { duration, fill: 'both', easing: expandEase };
+      const animations = [surface.animate(reduced
+        ? [{ opacity: opening ? 0 : 1 }, { opacity: opening ? 1 : 0 }]
+        : [{ transformOrigin: 'top left', transform: dialogTransform(opening ? start || anchor : target, target) },
+           { transformOrigin: 'top left', transform: opening ? 'none' : dialogTransform(anchor, target), opacity: opening ? 1 : 0 }], timing)];
+      if (opening && !reduced) {
+        const direction = previous && previous.getBoundingClientRect().left > button.left ? -1 : 1;
+        animations.push(section.animate([{ opacity: 0, transform: 'translateX(' + (direction * 16) + 'px)' },
+          { opacity: 0, offset: .5 }, { opacity: 1, transform: 'none' }], timing));
+      }
+      if (outgoing) {
+        outgoing.classList.add('section-motion-copy', breakpoint);
+        Object.assign(outgoing.style, { left: previousBox.left + 'px', top: previousBox.top + 'px', width: previousBox.width + 'px', height: previousBox.height + 'px' });
+        supportPanel.after(outgoing);
+        animations.push(outgoing.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, duration: reduced ? 150 : duration * .30 }));
+      }
+      const motion = { animations, copy, outgoing, surface, breakpoint };
+      supportMotion = motion;
+      animations[0].onfinish = () => { if (supportMotion === motion) stopSupportMotion(); };
     });
   });
 
@@ -1815,19 +2451,45 @@
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) addMindset();
   });
 
-  function moveMindset(id, offset) {
+  function animateMindsetOrder(update, id, drag, keyboard) {
+    const list = document.getElementById('mindsetList');
+    const rows = [...list.querySelectorAll('.mindset-item')];
+    const previous = new Map(rows.map(row => [row.dataset.mid, (row.dataset.mid === id && drag ? drag : row).getBoundingClientRect()]));
+    stopLayoutMotions();
+    update();
+    if (taskReducedMotion.matches) return;
+    list.querySelectorAll('.mindset-item').forEach(row => {
+      const from = previous.get(row.dataset.mid);
+      const to = row.getBoundingClientRect();
+      if (!from || !row.animate || (from.top === to.top && from.left === to.left && from.width === to.width)) return;
+      const animation = row.animate([{ transformOrigin: 'top left', transform: dialogTransform(from, to) }, { transform: 'none' }],
+        { duration: taskPhoneLayout.matches ? 330 : keyboard ? 175 : 220, easing: 'ease-in-out' });
+      layoutMotions.set(row, animation);
+      const clear = () => { if (layoutMotions.get(row) === animation) layoutMotions.delete(row); };
+      animation.onfinish = animation.oncancel = clear;
+    });
+  }
+
+  function moveMindset(id, offset, keyboard) {
     if (!canEditData()) return;
     const index = mindsets.findIndex(m => m.id === id);
     const targetIndex = index + offset;
     if (index < 0 || targetIndex < 0 || targetIndex >= mindsets.length) return;
-    [mindsets[index], mindsets[targetIndex]] = [mindsets[targetIndex], mindsets[index]];
-    saveMindsets();
-    renderMindsets();
+    animateMindsetOrder(() => {
+      [mindsets[index], mindsets[targetIndex]] = [mindsets[targetIndex], mindsets[index]];
+      saveMindsets();
+      renderMindsets();
+      if (keyboard) {
+        const row = document.querySelector('#mindsetList [data-mid="' + CSS.escape(id) + '"]');
+        (row?.querySelector((offset < 0 ? '.move-up' : '.move-down') + ':not(:disabled)') ||
+          row?.querySelector('.move-up:not(:disabled),.move-down:not(:disabled)'))?.focus({ preventScroll: true });
+      }
+    }, id, null, keyboard);
   }
 
   // ===== Logout =====
-  document.getElementById('logoutBtn').addEventListener('click', function() {
-    showConfirmDialog('确定要退出登录吗？<br>退出后需要重新登录才能查看数据。', '退出登录').then(function(confirmed) {
+  document.getElementById('logoutBtn').addEventListener('click', function(event) {
+    showConfirmDialog('确定要退出登录吗？<br>退出后需要重新登录才能查看数据。', '退出登录', this, event.detail === 0).then(function(confirmed) {
       if (confirmed) {
         localStorage.removeItem('tasklist_email');
         auth.signOut();

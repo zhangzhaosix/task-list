@@ -161,6 +161,151 @@ const {start} = require('./browser-fixture.cjs');
   // Clean showcase fixture for screenshots, isolated to this test context.
   await page.evaluate(()=>sessionStorage.removeItem('qa-data'));await page.reload();
   await page.locator('#dailyList .task-item').first().waitFor();
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const completion = await page.evaluate(() => {
+    const row=document.querySelector('#dailyList [data-id="a"]');
+    const checkbox=row.querySelector('input');
+    const original=row.getBoundingClientRect();
+    const matches=(a,b)=>['left','top','width','height'].every(key=>Math.abs(a[key]-b[key])<1);
+    const seek=(card,time)=>{
+      const animation=card.getAnimations().find(item=>item.effect.getTiming().fill==='both');
+      animation.pause();
+      animation.currentTime=time;
+      return animation;
+    };
+    checkbox.click();
+    const layer=document.querySelector('.task-flight-layer');
+    const completed=document.querySelector('#dailyCompletedList [data-id="a"]');
+    const focused=document.activeElement.getAttribute('data-toggle');
+    const duration=seek(row,0).effect.getTiming().duration;
+    const startsAtOriginal=matches(row.getBoundingClientRect(),original);
+    seek(row,duration/4);
+    const halfway=row.getBoundingClientRect();
+    const folded=completed.getClientRects().length===0 && !completed.closest('ul').previousElementSibling.matches('[aria-expanded="true"]');
+    document.querySelector('#undoBtn').click();
+    seek(row,0);
+    const resumesFromCurrentFrame=matches(row.getBoundingClientRect(),halfway);
+    const restored=document.querySelector('#dailyList [data-id="a"]');
+    seek(row,duration);
+    const landsAtRealRow=matches(row.getBoundingClientRect(),restored.getBoundingClientRect());
+    seek(restored,duration);
+    const singleCardAtHandoff=getComputedStyle(row).visibility==='hidden' && getComputedStyle(restored).opacity==='1';
+    document.querySelectorAll('.task-flight-layer .task-card').forEach(card=>card.getAnimations().forEach(animation=>animation.finish()));
+    return {startsAtOriginal,folded,resumesFromCurrentFrame,landsAtRealRow,singleCardAtHandoff,focused,duration,inert:layer.inert};
+  });
+  check('Completion reuses the source card while the completed group stays folded',completion.startsAtOriginal && completion.folded && completion.inert);
+  check('Keyboard completion preserves next-row focus and uses the shorter duration',completion.focused==='b' && completion.duration===175);
+  check('Undo during completion picks up the current frame and lands at the restored row',completion.resumesFromCurrentFrame && completion.landsAtRealRow);
+  check('The animation hands off to a single visible card on its final frame',completion.singleCardAtHandoff);
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  check('After animation the restored controls paint normally',await page.locator('#dailyList [data-id="a"]').evaluate(row=>getComputedStyle(row).opacity==='1'));
+
+  const rapid=await page.evaluate(() => {
+    const first=document.querySelector('#dailyList [data-id="a"]');
+    const second=document.querySelector('#dailyList [data-id="b"]');
+    first.querySelector('input').click();
+    const next=document.querySelector('#dailyList [data-id="b"] input');
+    const box=next.getBoundingClientRect();
+    const hitTarget=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===next;
+    next.click();
+    const firstContinues=first.isConnected && first.closest('.task-flight-layer')!==null;
+    document.querySelector('#dailyCompletedSection .completed-toggle').click();
+    const carriesIntoOpenList=first.isConnected && first.closest('.task-flight-layer')!==null;
+    const ids=[...document.querySelectorAll('#dailyCompletedList .task-item')].map(row=>row.dataset.id).join(',');
+    return {hitTarget,firstContinues,carriesIntoOpenList,ids,secondReused:second.closest('.task-flight-layer')!==null};
+  });
+  check('Rapid completion keeps native hit targets and carries both tasks into the right list',rapid.hitTarget && rapid.firstContinues && rapid.carriesIntoOpenList && rapid.ids==='a,b,f' && rapid.secondReused);
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  await page.locator('#dailyCompletedList [data-id="a"] input').press('Space');
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  check('Resizing settles the list without animating the responsive change',await page.locator('.task-flight-layer').count()===0 && await page.locator('#dailyList [data-id="a"]').count()===1);
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  check('Reduced-motion completion only animates opacity for 150ms',await page.evaluate(() => {
+    document.querySelector('#dailyList [data-id="a"] input').click();
+    const animations=document.querySelector('.task-flight-layer .task-card')?.getAnimations() || [];
+    return animations.some(({effect})=>effect.getTiming().duration===150 && effect.getKeyframes().every(frame=>!frame.transform));
+  }));
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  check('Completion animation introduces no page or console errors',errors.length===0);
+
+  await page.setViewportSize({width:1440,height:1200});
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'no-preference'});
+  const mutations = await page.evaluate(() => {
+    const title = '连续动画回归任务';
+    const input = document.querySelector('#taskInput');
+    const visual = () => [...document.querySelectorAll('.task-flight-layer .task-card')].find(card=>card.textContent.includes(title));
+    const row = () => [...document.querySelectorAll('#dailyList .task-item')].find(card=>card.textContent.includes(title));
+    input.value = title;
+    document.querySelector('#addBtn').click();
+    const entering = visual();
+    const added = Boolean(row()) && Boolean(entering?.getAnimations().length);
+    row().querySelector('.delete-btn').click();
+    const exits = !row() && visual() === entering;
+    document.querySelector('#undoBtn').click();
+    return {added, exits, restored: Boolean(row()) && visual() === entering};
+  });
+  check('Add, immediate delete and undo share the moving card without losing the task',mutations.added && mutations.exits && mutations.restored);
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  const completedToggle=page.locator('#dailyCompletedSection .completed-toggle');
+  await completedToggle.scrollIntoViewIfNeeded();
+  if (await completedToggle.getAttribute('aria-expanded')==='true') await completedToggle.click();
+  await page.waitForFunction(()=>!document.querySelector('.task-flight-layer'));
+  check('The completed region reverses an in-flight disclosure without changing its ARIA state incorrectly',await page.evaluate(() => {
+    const toggle=document.querySelector('#dailyCompletedSection .completed-toggle');
+    toggle.click();
+    const expanded=toggle.getAttribute('aria-expanded')==='true' && Boolean(document.querySelector('.task-flight-layer'));
+    toggle.click();
+    return expanded && toggle.getAttribute('aria-expanded')==='false' && !document.querySelector('#dailyCompletedList').getClientRects().length;
+  }));
+
+  check('A single stretch marker follows rapid category changes',await page.evaluate(() => {
+    const [daily,temp]=document.querySelectorAll('.type-btn');
+    temp.click();
+    const marker=document.querySelector('.selection-marker');
+    const animation=marker?.getAnimations()[0];
+    if (!animation) return false;
+    animation.pause();
+    animation.currentTime=animation.effect.getTiming().duration/2;
+    const stretches=marker.getBoundingClientRect().width>temp.getBoundingClientRect().width;
+    daily.click();
+    return stretches && document.querySelectorAll('.selection-marker').length===1 && daily.getAttribute('aria-pressed')==='true';
+  }));
+  check('Auxiliary panel switching moves focus and preserves the previous draft',await page.evaluate(() => {
+    document.querySelector('#planPanelBtn').click();
+    const plan=document.querySelector('#planText');
+    const draft=plan.value;
+    document.querySelector('#mindsetPanelBtn').click();
+    const focused=document.activeElement.closest('#mindsetPanel')!==null;
+    document.querySelector('#planPanelBtn').click();
+    return focused && !document.querySelector('#planPanel').hidden && plan.value===draft;
+  }));
+  await page.click('#planPanelBtn');
+  await page.waitForFunction(()=>!document.querySelector('.section-motion-copy'));
+
+  check('Edit reverses immediately and releases focus even while its visual shell exits',await page.evaluate(() => {
+    const edit=document.querySelector('#dailyList .edit-btn');
+    edit.click();
+    const focused=document.activeElement.id==='modalInput1';
+    document.querySelector('#modalCloseBtn').click();
+    const exits=document.querySelector('#addTaskModal').style.display==='none' && document.activeElement===edit && document.querySelector('.dialog-motion-copy')?.inert;
+    edit.click();
+    const reopened=document.querySelector('#addTaskModal .modal-box').getAnimations().length>0;
+    document.querySelector('#modalCloseBtn').click();
+    return focused && exits && reopened && document.querySelectorAll('#modalInput1').length===1;
+  }));
+  check('Confirmation can be cancelled immediately and restores the triggering button',await page.evaluate(() => {
+    const trigger=document.querySelector('#clearBtn');
+    trigger.click();
+    const opened=document.activeElement.id==='confirmCancelBtn' && document.querySelector('#confirmOverlay .confirm-box').getAnimations().length>0;
+    document.querySelector('#confirmCancelBtn').click();
+    return opened && document.activeElement===trigger && document.querySelector('#confirmOverlay').style.display==='none';
+  }));
+  check('Continuity interactions introduce no page or console errors',errors.length===0);
+
+  await page.evaluate(()=>sessionStorage.removeItem('qa-data'));await page.reload();
+  await page.locator('#dailyList .task-item').first().waitFor();
   for(const width of [1440,768,390]){
     await page.setViewportSize({width,height:1000});await page.screenshot({path:'temp/after-'+width+'.png',fullPage:true});
   }
